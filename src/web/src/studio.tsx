@@ -57,6 +57,7 @@ function BankPage() {
     })
       .then(() => load())
       .then(() => {
+        noteItemsChanged();
         setProblem(null);
         setNotice("The item is in the bank.");
         setPrompt("");
@@ -67,7 +68,7 @@ function BankPage() {
 
   return (
     <section data-screen="item-bank">
-      <PageHead eyebrow="Item bank" title="What exists, and how hard it is." lede="Difficulty spread runs L1 to L5. The counts below are the stored bank rows, and writing an item still uses the assessment authoring grant." />
+      <PageHead eyebrow="Item bank" title="What exists, and how hard it is." lede="Difficulty spread runs L1 to L5. The counts below are read from the items themselves, so they move the moment one is written. Writing an item still uses the assessment authoring grant." />
       <BankDepth />
       {problem ? <p className="gate-alert" role="alert">{problem}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
@@ -325,14 +326,26 @@ export function EnginePage() {
   );
 }
 
+const itemsChanged = "skillhorizon-items";
+
+function noteItemsChanged() {
+  window.dispatchEvent(new Event(itemsChanged));
+}
+
 function useMeasures() {
   const [measures, setMeasures] = useState<StudioMeasures | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
+  const load = useCallback(() => {
     void getStudioMeasures()
       .then(setMeasures)
       .catch((error: unknown) => setProblem(error instanceof Error ? error.message : "The studio measures could not be loaded."));
   }, []);
+  useEffect(() => {
+    load();
+    /* The bank summary is read from the items, so writing one moves it. */
+    window.addEventListener(itemsChanged, load);
+    return () => window.removeEventListener(itemsChanged, load);
+  }, [load]);
   return { measures, problem };
 }
 
@@ -463,7 +476,7 @@ function BankDepth() {
   return (
     <>
       {problem ? <p className="gate-alert" role="alert">{problem}</p> : null}
-      {(measures?.bankDepth.length ?? 0) === 0 ? <p className="empty-note">No bank depth row is stored.</p> : (
+      {(measures?.bankDepth.length ?? 0) === 0 ? <p className="empty-note">No item is stored, and no bank is planned.</p> : (
         <table className="team-table"><thead><tr><th>Anchor skill</th><th>Population</th><th>Typed</th><th>L1–L5</th><th>SME</th><th>State</th></tr></thead><tbody>
           {measures?.bankDepth.map((row) => <tr key={row.skillCode}><td>{row.skillCode}</td><td>{row.populationBand}</td><td>{row.typedPercent}%</td><td>{(row.spread ?? []).join(" · ")}</td><td>{row.smeName}</td><td>{row.state === "live" ? "Live" : row.state === "review" ? "In review" : "Too thin"}</td></tr>)}
         </tbody></table>
@@ -476,7 +489,7 @@ function BankDepth() {
           </tbody></table>
         )}
       </article>
-      <p className="card-note">IB-01 · every stored bank row is listed. Thin rows have no population to calibrate.</p>
+      <p className="card-note">IB-01 · counted from the stored items. A bank is too thin while any difficulty band from L1 to L5 is empty, because the engine cannot walk the staircase. Past that it stays in review until it has been sat, since nothing can be calibrated without responses.</p>
     </>
   );
 }

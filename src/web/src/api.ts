@@ -417,6 +417,8 @@ export type PathStep = {
   provider: string;
   status: string;
   evidenceName?: string | null;
+  dueOn?: string | null;
+  closedAt?: string | null;
 };
 
 export type DevelopmentPath = {
