@@ -212,3 +212,53 @@ The core does not use event sourcing, a generic repository, or a distributed tra
 **Consequences.** A new core module is a new library plus a schema, registered in the host. Environment-specific code stays in adapters. The first framework build creates the host, the module boundaries, the grant check, the outbox, and structured logs, before feature logic.
 
 **Revisit when.** A module must be deployed on its own because its load or trust boundary no longer fits this process. That is a new ADR, not a new pattern inside the monolith.
+
+## ADR-016 — The server decides the score
+
+**Status.** Proposed.
+
+**Context.** Today the sitting sends each choice to the browser with its rank, the browser posts a rank back, and the learning service stores that rank as the measured level without checking it. Anyone can post rank 5. The service also accepts an answer for any item on the skill, not only the item it served, and the sealed level is the rank of one answer. Choices are authored so that the last option is always the top rank. A score that the client can set is not a measurement.
+
+**Decision.**
+
+- The browser sees a choice as an opaque `choiceId` and its label. It never sees a rank, a correct flag, or an item level. It posts the `choiceId`.
+- The service records which item it served and when. It accepts an answer only for the item it served last in that sitting, before that item's deadline.
+- Items have a kind. `keyed`: one correct choice, and the item has a level. `graded`: each choice carries a rank, kept on the server (the current studio items). `free_text`: marked against the rubric as today.
+- Each skill is estimated by a staircase on the server. It starts at the skill's target rank. A keyed answer moves the estimate up after a right answer and down after a wrong one; a graded answer moves it toward the chosen rank. Step sizes shrink: 1.0, 0.7, 0.5, 0.35. The skill stops after a configured number of items (default 4). The sealed level is the rounded estimate, from 1 to the top of the scale.
+- No level is published for a skill when the answers contradict each other: a right answer two or more levels above a wrong one. That skill is sealed as `not measured`, not as a low score. This is the same rule the prototype shows (ET-01).
+- Each item has a time limit, and the sitting has a total limit. A late answer is stored as timed out and counts as wrong.
+
+**Consequences.** `choice` gains a `choice_id` and a correct flag; `response` stores the `choice_id`, the outcome, and the time taken; `sealed_proficiency` gains `measured` and `items_used`. The studio must author keyed items. The sitting API changes shape, so the web client changes in the same slice. Old graded items keep working, and they still cannot leak their rank.
+
+**Revisit when.** Calibrated item statistics exist and the policy owner wants an IRT estimate instead of a staircase. That replaces the estimator, not the rule that the server decides.
+
+## ADR-017 — Question families are served from pre-rendered version pools
+
+**Status.** Proposed.
+
+**Context.** A fixed bank repeats. In a simulation of 5,000 people, 99.9% of the questions people got had already been given to someone else. A question family is one reviewed scenario with branches (which change the deciding fact and the right answer), platforms (Azure, AWS, Google Cloud), and surface slots. The generator renders thousands of distinct versions per family, and in the same simulation 20,000 questions were served with no repeat. From L3 the deciding fact sits behind evidence panels (or commands, in hands-on families) and the person may open only three. The generator and its checker exist in Python, outside this repo.
+
+**Decision.**
+
+- Families are authored and checked in the family format, in a private content repository (ADR-018).
+- A build step renders each approved family version into a pool of distinct instances: stem, screen, panels, four choices, the correct choice, branch, platform, and a content hash. Keys are computed and checked offline, by the same code the experts review.
+- The learning service imports pools into the assessment database and serves instances. It does not render templates at run time.
+- Selection per skill: take a family at the target level that this person has not seen, prefer a facet they have not seen, then the family shown least in the zone. Then draw an instance of it never served in the zone. A unique constraint on served instances makes a repeat impossible, not unlikely.
+- Panels are sent one at a time, only when opened, up to the family's open limit, enforced by the service. Which panels were opened is stored as evidence.
+- The probe and its rubric are stored with the instance for a validator. The person does not see them.
+
+**Consequences.** One generator, so no port drifts from the reviewed version. Storage grows with pools: about 6 KB per hands-on instance, so 1,000 instances for each of 40 families on 61 skills is about 15 GB per zone. Pools are sized to expected exposure and topped up before they run out; the service raises an alarm at 80% used. Family statistics (right-answer rate per branch, time, panel opens) become an assessment-side product (ADR-003).
+
+**Revisit when.** Pool storage or refresh becomes the bottleneck. Then the renderer is ported into the service, with golden tests that compare its output to the reference generator per seed.
+
+## ADR-018 — Item bank content never enters the source repository
+
+**Status.** Proposed.
+
+**Context.** This repository is public. Items, families, rendered pools and answer keys are the asset that must not leak (ADR-003, and the scale and security note). Today items are seeded from fixture code in the repo.
+
+**Decision.** Real items, families, pools and keys live only in a private content store and in the assessment database. They reach a zone as a bundle: one archive, a manifest with a hash per file, and the content version. An importer, callable only with the assessment authoring grant, checks the manifest, refuses families that are not approved, and writes an audit row. Tests and local seeds use synthetic families that test the engine and say nothing about any skill.
+
+**Consequences.** A content release is separate from a code release. The fixture items in `ItemFixture.cs` become synthetic. Anyone who can run the importer can change what is served, so the importer is audited like a seal.
+
+**Revisit when.** The repository becomes private and the content owner accepts the bank living next to the code. Even then, keys stay out of logs and out of the browser.

@@ -44,3 +44,14 @@ These are real, and they are not allowed to distract the blocking set.
 - A shared multi-tenant installation where many clients share one running system. Each client gets their own installation (ADR-014).
 - Mobile native applications. The web shell is the client until a later decision.
 - Mira’s conversational assessment. Required, and scheduled after the framework (ADR-004). She does not gain write access to benchmarks, seals, or approvals.
+
+## Needed before scored assessment goes live (ADR-016 to ADR-018)
+
+| # | Question | Why it matters |
+|---|----------|----------------|
+| A1 | An AI answered 59 of 60 hands-on L3–L5 versions when it could choose which commands to run. Are L3+ results provisional until a manager or expert validates them, or is the sitting proctored? | Multiple choice alone does not prove L3+ for someone using an AI. This decides whether validation is required before a level counts. It extends B7 |
+| A2 | Time limit per item by level, and per sitting | ADR-016 deadlines. Proposed default: 2 min at L1–L2, 5 min at L3, 8 min at L4–L5 |
+| A3 | Items per skill before the staircase stops, and who signs off the estimator | ADR-016. Default 4. A psychometric owner should approve it before results are used for decisions |
+| A4 | Pool size per family, and how far ahead of exposure to top it up | ADR-017 storage and repeat guarantee |
+| A5 | Who may run the content importer, and does a release need a second approver? | ADR-018. The importer changes what is served |
+| A6 | Free-text marking is keyword matching today. Is it kept, replaced by expert marking, or dropped for scored sittings? | Keyword marking is easy to game and should not seal a level on its own |
