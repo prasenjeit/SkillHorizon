@@ -4,7 +4,7 @@ Working checklists for the build. The short order is [the sequencing note](../ar
 
 ## Current
 
-Next slice: [18 Assessment integrity](18-assessment-integrity.md) (proposed; 07 Mira resumes after 18–20).
+Under review: 18 to 20 (built 3 Dec 2026, waiting for the owner's local review). Next slice after that: [07 Mira](07-mira.md), rewritten on 3 Dec from the prototype's employee conversation (ADR-019 to ADR-023). Then [21 Mira coaching](21-mira-coaching.md) and [22 Measurement ladder](22-measurement-ladder.md).
 
 Slices 00 through 17 are done. [07 Mira](07-mira.md) is the next child.
 
@@ -16,7 +16,7 @@ Every row on this page, every child plan, and every micro-step has one status: `
 - Finishing a micro-step sets only that step to `done`.
 - When every micro-step in a child is `done`, that child becomes `done` and its row here becomes `done`.
 - `Current` names the single next child. Only one child is `in-progress` at a time.
-- 07 Mira stays `not-started` until 17 is `done`. It does not block 08 through 17.
+- 07 Mira stays `not-started` until 18 is `done`, because she reads sealed results back to the person. 21 follows 07 and 19; 22 follows 21.
 - A later slice in 08 through 17 does not start until the previous one of that series is `done`.
 - 18 to 20 were built together on 3 Dec 2026 for one local review, so all three are `in-progress` at once. This breaks the one-child rule on purpose and ends when the review is done.
 - When 17 is `done`, `Current` returns to 07 Mira. Proposed change: 18 to 20 come first, because sealed levels cannot be trusted until 18 is done.
@@ -49,3 +49,5 @@ At the start of a build session, read `Current` and open that child. Do the firs
 | 18 Assessment integrity | [18-assessment-integrity.md](18-assessment-integrity.md) | in-progress |
 | 19 Question families | [19-question-families.md](19-question-families.md) | in-progress |
 | 20 Assessment capacity | [20-assessment-capacity.md](20-assessment-capacity.md) | in-progress |
+| 21 Mira coaching | [21-mira-coaching.md](21-mira-coaching.md) | not-started |
+| 22 Measurement ladder | [22-measurement-ladder.md](22-measurement-ladder.md) | not-started |
