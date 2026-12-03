@@ -22,6 +22,9 @@ const personaChoices: PersonaChoice[] = [
   { label: "L&D", subjectId: "person-ld" },
   { label: "Competency lead", subjectId: "person-lead" },
   { label: "Platform admin", subjectId: "person-admin" },
+  // Local and load-test zones only: these buttons show only when the identity exists.
+  { label: "Employee, new sitting (test person 21)", subjectId: "load-21" },
+  { label: "Employee, new sitting (test person 22)", subjectId: "load-22" },
 ];
 
 function destinationFor(shell: ShellState) {
