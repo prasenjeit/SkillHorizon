@@ -3555,3 +3555,175 @@ button { cursor: pointer; }
 [data-screen="taxonomy"] .filter-row button.is-on {
   background: var(--persona-forest);
 }
+
+/* Sitting (slices 18 and 19). Values from docs/reference/persona-htmls/SkillHorizon-Employee.html:
+   .qbox, .qtop, .opt, .sit-h and .sit-m. The terminal look is for hands-on families. */
+.sit-note {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #d9ebe3;
+  color: #24574e;
+  font-size: 12.2px;
+  font-weight: 600;
+}
+
+.sit2 { margin-top: 14px; min-width: 0; }
+.sit2-head { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.sit2-eyebrow { font-size: 11px; color: #8f9995; letter-spacing: 0.02em; }
+.sit2-head b { display: block; font: 700 19px/1.25 "Manrope", "DM Sans", "Segoe UI", sans-serif; margin-top: 4px; }
+.sit2-time { margin-left: auto; text-align: right; }
+.sit2-time u {
+  display: inline-block;
+  text-decoration: none;
+  font: 700 12px/1 "Manrope", "DM Sans", sans-serif;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #112b27;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.sit2-time u.late { background: #c95d4e; }
+.sit2-time span { display: block; margin-top: 5px; font-size: 10.5px; color: #8f9995; }
+
+.sit2-box {
+  background: #fbfaf6;
+  border: 1px solid #d8d8d1;
+  border-radius: 18px;
+  box-shadow: 0 8px 30px #17221f0d;
+  overflow: hidden;
+  min-width: 0;
+}
+.sit2-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  background: #112b27;
+  color: #fff;
+}
+.sit2-top b { font: 700 11.5px/1 "Manrope", "DM Sans", sans-serif; }
+.sit2-top span { margin-left: auto; font-size: 10.5px; color: #9fb2ae; }
+.sit2-stem { margin: 0; padding: 15px 16px 11px; font-size: 14.6px; line-height: 1.55; overflow-wrap: anywhere; }
+
+.sit2-screen {
+  margin: 0 16px 12px;
+  padding: 12px 14px;
+  border: 1px solid #e9e7df;
+  border-radius: 10px;
+  background: #f3f1eb;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.sit2 pre.term, .sit2-screen.term {
+  background: #0f1f1c;
+  color: #d9ebe3;
+  border-color: #28443e;
+}
+
+.sit2-panels { display: grid; gap: 8px; padding: 0 16px 13px; }
+.sit2-panel { border: 1px solid #e9e7df; border-radius: 10px; overflow: hidden; background: #fbfaf6; }
+.sit2-panel.opened { border-color: #5b9889; }
+.sit2-panel pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid #e9e7df;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.sit2-ev, .sit2-cmd {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  color: #17221f;
+  font-size: 12.8px;
+  cursor: pointer;
+}
+.sit2-cmd { font: 12.4px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f3f1eb; }
+.sit2-cmd .prompt { color: #5b9889; font-weight: 700; }
+.sit2-ev:hover:not(:disabled), .sit2-cmd:hover:not(:disabled) { background: #d9ebe3; }
+.sit2-ev:disabled, .sit2-cmd:disabled { cursor: default; }
+.sit2-panel:not(.opened) .sit2-ev:disabled, .sit2-panel:not(.opened) .sit2-cmd:disabled { opacity: 0.5; }
+
+.sit2-opts { display: grid; gap: 8px; margin: 0; padding: 0 16px 15px; border: 0; min-width: 0; }
+.sit2-opt {
+  display: grid;
+  grid-template-columns: auto 20px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 11px 13px;
+  border: 1px solid #d8d8d1;
+  border-radius: 10px;
+  background: #fbfaf6;
+  font-size: 13.1px;
+  line-height: 1.45;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.sit2-opt input { margin: 3px 0 0; }
+.sit2-opt i {
+  font-style: normal;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #e9e7df;
+  color: #69746f;
+  font: 700 9.5px/18px "DM Sans", sans-serif;
+  text-align: center;
+}
+.sit2-opt:hover { border-color: #5b9889; background: #d9ebe3; }
+.sit2-opt.picked { border-color: #24574e; background: #d9ebe3; }
+.sit2-opt.picked i { background: #24574e; color: #fff; }
+
+.sit2-free { display: grid; gap: 6px; padding: 0 16px 15px; font-size: 12.4px; color: #69746f; }
+.sit2-free textarea {
+  min-height: 140px;
+  border: 1px solid #d8d8d1;
+  border-radius: 10px;
+  padding: 11px 12px;
+  font: inherit;
+  font-size: 13.4px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.sit2-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-top: 1px solid #e9e7df;
+  background: #f3f1eb;
+}
+.sit2-foot span { flex: 1 1 220px; font-size: 11.4px; color: #8f9995; }
+.sit2-foot .draft-publish { margin: 0; }
+
+.fam-preview pre {
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f3f1eb;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.fam-preview li.correct { font-weight: 700; color: #24574e; }
+.fam-bar { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: #e9e7df; vertical-align: middle; overflow: hidden; }
+.fam-bar > i { display: block; height: 100%; background: #5b9889; }
+.fam-bar.low > i { background: #c95d4e; }
+
+.fam-id { white-space: nowrap; }
+.fam-id b, .fam-id small, .fam-title small { display: block; }
+.fam-id small, .fam-title small { color: #6c6a62; font-size: 12px; margin-top: 2px; }
+.fam-title { min-width: 220px; }
+.fam-title small { white-space: normal; }
+.fam-pool { white-space: nowrap; }
+.fam-actions { white-space: nowrap; }
+.fam-actions .team-retry { display: block; margin: 0 0 6px; }

@@ -168,22 +168,39 @@ export type AssessmentSummary = {
   gap: SkillGap[];
 };
 
-export type SittingChoice = { rank: number; label: string };
+/** ADR-016: an option is an opaque id and a label. The browser never sees a rank or which option is right. */
+export type SittingChoice = { choiceId: string; label: string };
+
+export type SittingPanel = { panelId: string; title: string; body: string | null };
 
 export type SittingItem = {
   itemId: string;
   skillCode: string;
+  skillName: string;
   prompt: string;
+  screen: string | null;
+  format: "standard" | "hands_on";
   choices: SittingChoice[];
-  freeText?: boolean;
+  freeText: boolean;
+  panels: SittingPanel[];
+  openLimit: number;
+  opensLeft: number;
+  secondsLeft: number;
+  itemSeconds: number;
 };
+
+export type SittingProgress = { skillNumber: number; skillCount: number; itemNumber: number; sittingSecondsLeft: number };
 
 export type OpenSitting = {
   token: string;
   sittingId: string;
   item: SittingItem | null;
   readyToSeal: boolean;
+  progress: SittingProgress | null;
+  notice: string | null;
 };
+
+export type SealedSkill = { skillCode: string; skillName: string; measured: boolean; estimate: number | null; itemsUsed: number };
 
 export type EmployeeHome = {
   atTarget: number;
@@ -273,13 +290,26 @@ export async function answerSitting(body: {
   token: string;
   sittingId: string;
   itemId: string;
-  rank: number;
+  choiceId?: string;
   responseBody?: string;
 }): Promise<OpenSitting> {
   const response = await postJson("/api/sittings/answer", body);
   if (!response.ok) throw new Error(await readError(response));
   const next = (await response.json()) as Omit<OpenSitting, "token">;
-  return { token: body.token, sittingId: body.sittingId, item: next.item ?? null, readyToSeal: next.readyToSeal };
+  return {
+    token: body.token,
+    sittingId: body.sittingId,
+    item: next.item ?? null,
+    readyToSeal: next.readyToSeal,
+    progress: next.progress ?? null,
+    notice: next.notice ?? null,
+  };
+}
+
+export async function openSittingPanel(body: { token: string; sittingId: string; panelId: string }): Promise<{ panelId: string; title: string; body: string; opensLeft: number }> {
+  const response = await postJson("/api/sittings/panel", body);
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as { panelId: string; title: string; body: string; opensLeft: number };
 }
 
 export type BankItem = {
@@ -288,6 +318,8 @@ export type BankItem = {
   difficulty: number;
   prompt: string;
   rubric: string | null;
+  kind?: string;
+  exposure?: number;
 };
 
 export type BankMark = {
@@ -315,7 +347,8 @@ export async function writeItem(body: {
   prompt: string;
   difficulty: number;
   rubric?: string;
-  choices?: { rank: number; label: string }[];
+  kind?: "keyed" | "graded";
+  choices?: { rank: number; label: string; correct?: boolean }[];
 }): Promise<void> {
   const response = await postJson("/api/studio/items", body);
   if (!response.ok) throw new Error(await readError(response));
@@ -403,11 +436,89 @@ export async function getIntake(path: "/api/studio/overview" | "/api/studio/roll
   return { launchCount: body.launchCount ?? 0, rollingCount: body.rollingCount ?? 0, rolling: body.rolling ?? [] };
 }
 
-export async function sealSitting(body: { token: string; sittingId: string }): Promise<SkillGap[]> {
+export async function sealSitting(body: { token: string; sittingId: string }): Promise<{ gap: SkillGap[]; skills: SealedSkill[] }> {
   const response = await postJson("/api/sittings/seal", body);
   if (!response.ok) throw new Error(await readError(response));
-  const sealed = (await response.json()) as { gap?: SkillGap[] };
-  return sealed.gap ?? [];
+  const sealed = (await response.json()) as { gap?: SkillGap[]; skills?: SealedSkill[] };
+  return { gap: sealed.gap ?? [], skills: sealed.skills ?? [] };
+}
+
+/** ADR-018: the bundle goes as one zip; the learning service checks its signature and hashes. */
+export async function uploadContent(file: File, map: string): Promise<{ families: number; instances: number; skipped: number; contentVersion: string }> {
+  const response = await fetch("/api/studio/content" + (map.trim() ? "?map=" + encodeURIComponent(map.trim()) : ""), {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/zip",
+      ...(requestToken ? { RequestVerificationToken: requestToken } : {}),
+    },
+    body: file,
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as { families: number; instances: number; skipped: number; contentVersion: string };
+}
+
+export type FamilySummary = {
+  familyId: string;
+  skillCode: string;
+  sourceSkill: string;
+  facet: string;
+  level: number;
+  format: string;
+  title: string;
+  status: string;
+  openLimit: number;
+  exposure: number;
+  poolUsed: number;
+  poolTotal: number;
+  versionLabel: string;
+  authorName: string;
+  reviewerName: string;
+  statusLabel: string;
+};
+
+export type ContentRelease = { releaseId: string; contentVersion: string; importedBy: string; importedAt: string; familyCount: number; instanceCount: number; skillMap: string };
+
+export async function getFamilies(): Promise<{ families: FamilySummary[]; releases: ContentRelease[] }> {
+  const body = await readJson<{ families?: FamilySummary[]; releases?: ContentRelease[] }>("/api/studio/families");
+  return { families: body.families ?? [], releases: body.releases ?? [] };
+}
+
+export type FamilyPreview = {
+  familyId: string;
+  instanceId: string;
+  branch: string;
+  platform: string;
+  stem: string;
+  screen: string;
+  choices: { choiceId: string; label: string; correct: boolean }[];
+  panels: { panelId: string; title: string; body: string; alwaysShow: boolean }[];
+  openLimit: number;
+  probe: { question?: string; rubric?: { criterion?: string; look_for?: string }[] };
+};
+
+export async function previewFamily(familyId: string): Promise<FamilyPreview> {
+  const response = await postJson(`/api/studio/families/${encodeURIComponent(familyId)}/preview`, {});
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as FamilyPreview;
+}
+
+export async function retireFamily(familyId: string): Promise<void> {
+  const response = await postJson(`/api/studio/families/${encodeURIComponent(familyId)}/retire`, {});
+  if (!response.ok) throw new Error(await readError(response));
+}
+
+export type FamilyStatistic = { familyId: string; level: number; branch: string; served: number; right: number; medianSeconds: number; meanOpens: number };
+
+export async function getFamilyStatistics(): Promise<FamilyStatistic[]> {
+  const body = await readJson<{ rows?: FamilyStatistic[] }>("/api/studio/family-statistics");
+  return body.rows ?? [];
+}
+
+export async function snapshotFamilyStatistics(): Promise<FamilyStatistic[]> {
+  const response = await postJson("/api/studio/family-statistics", {});
+  if (!response.ok) throw new Error(await readError(response));
+  return ((await response.json()) as { rows?: FamilyStatistic[] }).rows ?? [];
 }
 
 export type PathStep = {

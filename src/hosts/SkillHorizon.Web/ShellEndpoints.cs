@@ -36,9 +36,17 @@ public static class ShellEndpoints
         app.MapGet("/api/skills", (Delegate)Skills);
         app.MapGet("/api/documents", (Delegate)Documents);
         app.MapGet("/api/documents/{evidenceId:guid}", (Delegate)DocumentFile);
-        app.MapPost("/api/sittings/start", (Delegate)StartSitting);
-        app.MapPost("/api/sittings/answer", (Delegate)AnswerSitting);
-        app.MapPost("/api/sittings/seal", (Delegate)SealSitting);
+        app.MapPost("/api/sittings/start", (Delegate)StartSitting).RequireRateLimiting(SittingLimits.Policy);
+        app.MapPost("/api/sittings/answer", (Delegate)AnswerSitting).RequireRateLimiting(SittingLimits.Policy);
+        app.MapPost("/api/sittings/seal", (Delegate)SealSitting).RequireRateLimiting(SittingLimits.Policy);
+        app.MapPost("/api/sittings/panel", (Delegate)OpenSittingPanel).RequireRateLimiting(SittingLimits.Policy);
+        app.MapGet("/api/studio/families", (Delegate)StudioFamilies);
+        app.MapPost("/api/studio/families/{familyId}/preview", (Delegate)StudioFamilyPreview);
+        app.MapPost("/api/studio/families/{familyId}/retire", (Delegate)StudioFamilyRetire);
+        app.MapGet("/api/studio/family-statistics", (Delegate)StudioFamilyStatistics);
+        app.MapPost("/api/studio/family-statistics", (Delegate)StudioFamilySnapshot);
+        app.MapGet("/api/studio/validator/{sittingId:guid}", (Delegate)StudioValidator);
+        app.MapPost("/api/studio/content", (Delegate)StudioContent);
         app.MapGet("/api/studio/bank", (Delegate)StudioBank);
         app.MapPost("/api/studio/items", (Delegate)StudioItem);
         app.MapGet("/api/studio/marks", (Delegate)StudioMarks);
@@ -486,6 +494,92 @@ public static class ShellEndpoints
         if (refused is not null)
             return refused;
         return await ForwardSitting(http, "responses").ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> OpenSittingPanel(HttpContext http)
+    {
+        if (!await IsValidForm(http).ConfigureAwait(false))
+            return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
+        var refused = await EmployeeContext(http).ConfigureAwait(false);
+        if (refused is not null)
+            return refused;
+        var body = await ReadBody(http).ConfigureAwait(false) ?? "{}";
+        string token;
+        Guid sittingId;
+        string panelId;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            token = document.RootElement.GetProperty("token").GetString() ?? "";
+            sittingId = document.RootElement.GetProperty("sittingId").GetGuid();
+            panelId = document.RootElement.GetProperty("panelId").GetString() ?? "";
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or FormatException or InvalidOperationException)
+        {
+            return Results.BadRequest(new { error = "That panel could not be opened." });
+        }
+
+        var reply = await Learning(http, HttpMethod.Post, $"sittings/{sittingId}/panels/{Uri.EscapeDataString(panelId)}", token, null).ConfigureAwait(false);
+        return Results.Text(reply.Body, "application/json", statusCode: reply.Status);
+    }
+
+    private static Task<IResult> StudioFamilies(HttpContext http) =>
+        Studio(http, HttpMethod.Get, "studio/families", null);
+
+    private static async Task<IResult> StudioFamilyPreview(HttpContext http, string familyId)
+    {
+        if (!await IsValidForm(http).ConfigureAwait(false))
+            return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
+        return await Studio(http, HttpMethod.Post, $"studio/families/{Uri.EscapeDataString(familyId)}/preview", "{}").ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> StudioFamilyRetire(HttpContext http, string familyId)
+    {
+        if (!await IsValidForm(http).ConfigureAwait(false))
+            return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
+        return await Studio(http, HttpMethod.Post, $"studio/families/{Uri.EscapeDataString(familyId)}/retire", "{}").ConfigureAwait(false);
+    }
+
+    private static Task<IResult> StudioFamilyStatistics(HttpContext http) =>
+        Studio(http, HttpMethod.Get, "studio/family-statistics", null);
+
+    private static async Task<IResult> StudioFamilySnapshot(HttpContext http)
+    {
+        if (!await IsValidForm(http).ConfigureAwait(false))
+            return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
+        return await Studio(http, HttpMethod.Post, "studio/family-statistics", "{}").ConfigureAwait(false);
+    }
+
+    private static Task<IResult> StudioValidator(HttpContext http, Guid sittingId) =>
+        Studio(http, HttpMethod.Get, $"studio/validator/{sittingId}", null);
+
+    /// <summary>ADR-018: a content bundle goes straight through to the learning service, which checks its signature and every hash.</summary>
+    private static async Task<IResult> StudioContent(HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!await IsValidForm(http).ConfigureAwait(false))
+            return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
+        if (http.User.Identity?.IsAuthenticated != true)
+            return Results.Unauthorized();
+        if (!string.Equals(http.User.FindFirst("active_workspace")?.Value, "learning_and_development", StringComparison.Ordinal))
+            return Results.Json(new { error = "Choose the learning and development workspace first." }, statusCode: StatusCodes.Status403Forbidden);
+        var session = await Session(http).ConfigureAwait(false);
+        if (session is null)
+            return Results.Unauthorized();
+        var limit = http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+        if (limit is { IsReadOnly: false })
+            limit.MaxRequestBodySize = 512L * 1024 * 1024;
+        var map = http.Request.Query["map"].ToString();
+        var learning = http.RequestServices.GetRequiredService<LearningApiClient>();
+        var reply = await learning.UploadAsync(
+            "studio/content" + (map.Length > 0 ? "?map=" + Uri.EscapeDataString(map) : ""),
+            http.Request.Body,
+            "application/zip",
+            session.Value.Bearer,
+            "learning_and_development",
+            Correlation(http),
+            http.RequestAborted).ConfigureAwait(false);
+        return Results.Text(reply.Body, "application/json", statusCode: reply.Status);
     }
 
     private static async Task<IResult> SealSitting(HttpContext http)

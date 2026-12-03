@@ -16,11 +16,19 @@ builder.AddSkillHorizonTelemetry("skillhorizon-learning");
 builder.Services.AddSkillHorizonSecrets();
 builder.Services.AddSingleton(NpgsqlDataSource.Create(options.AssessmentConnectionString));
 builder.Services.AddSingleton(_ => new ProgressData(NpgsqlDataSource.Create(options.ProgressConnectionString)));
+var assessmentRules = builder.Configuration.GetSection(AssessmentOptions.SectionName).Get<AssessmentOptions>() ?? new AssessmentOptions();
+builder.Services.AddSingleton(assessmentRules);
+builder.Services.AddTransient<ResilientCoreHandler>();
 builder.Services.AddHttpClient<CoreCaller>((_, client) =>
 {
     client.BaseAddress = new Uri(options.ApiUrl.TrimEnd('/') + "/");
     client.Timeout = TimeSpan.FromSeconds(10);
-});
+}).AddHttpMessageHandler<ResilientCoreHandler>()
+  .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+  {
+      PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+      MaxConnectionsPerServer = 256
+  });
 builder.Services.AddSingleton<IExternalCatalog, UnconnectedCatalog>();
 builder.Services.AddSingleton(serviceProvider =>
 {
@@ -33,7 +41,30 @@ builder.Services.AddSingleton(serviceProvider =>
         serviceProvider.GetRequiredService<NpgsqlDataSource>(),
         serviceProvider.GetRequiredService<CoreCaller>().Client,
         progress,
-        key);
+        key,
+        serviceProvider.GetRequiredService<AssessmentOptions>(),
+        serviceProvider.GetRequiredService<ILogger<AssessmentSession>>());
+});
+builder.Services.AddSingleton(serviceProvider =>
+{
+    // Without a content key a zone cannot import a bundle; it can still serve what it has.
+    string contentKey;
+    try
+    {
+        contentKey = serviceProvider.GetRequiredService<ISecretStore>()
+            .GetRequiredAsync("content-signing-key", CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+    }
+    catch (InvalidOperationException)
+    {
+        contentKey = "";
+    }
+    return new FamilyBank(
+        serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+        serviceProvider.GetRequiredService<AssessmentBank>(),
+        contentKey,
+        builder.Configuration.GetValue("SkillHorizon:Assessment:AllowUnapprovedContent", false));
 });
 builder.Services.AddSingleton(serviceProvider =>
     new ProgressSteps(serviceProvider.GetRequiredService<ProgressData>().Source, serviceProvider.GetRequiredService<CoreCaller>().Client));
@@ -92,11 +123,23 @@ app.MapPost("/sittings/{sittingId:guid}/responses", async (Guid sittingId, HttpC
     try
     {
         var token = context.Request.Headers["X-Sitting-Token"].ToString();
-        return Results.Ok(await sessions.AnswerAsync(sittingId, token, body?.ItemId ?? Guid.Empty, body?.Rank ?? 0, body?.ResponseBody, cancellationToken).ConfigureAwait(false));
+        return Results.Ok(await sessions.AnswerAsync(sittingId, token, body?.ItemId ?? Guid.Empty, body?.ChoiceId ?? Guid.Empty, body?.ResponseBody, cancellationToken).ConfigureAwait(false));
     }
     catch (InvalidOperationException exception)
     {
         return Results.Problem(title: "Response refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+});
+app.MapPost("/sittings/{sittingId:guid}/panels/{panelId}", async (Guid sittingId, string panelId, HttpContext context, AssessmentSession sessions, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var token = context.Request.Headers["X-Sitting-Token"].ToString();
+        return Results.Ok(await sessions.OpenPanelAsync(sittingId, token, panelId, cancellationToken).ConfigureAwait(false));
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: "Panel refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
     }
 });
 app.MapPost("/sittings/{sittingId:guid}/seal", async (Guid sittingId, HttpContext context, AssessmentSession sessions, CancellationToken cancellationToken) =>
@@ -413,7 +456,7 @@ app.MapPost("/studio/items", async (HttpContext context, AssessmentBank bank, It
 {
     try
     {
-        var choices = body?.Choices?.Select(choice => (choice.Rank, choice.Label ?? "")).ToArray();
+        var choices = body?.Choices?.Select(choice => (choice.Rank, choice.Label ?? "", choice.Correct)).ToArray();
         var item = await bank.WriteAsync(
             Incoming.Bearer(context),
             Incoming.Workspace(context),
@@ -423,6 +466,7 @@ app.MapPost("/studio/items", async (HttpContext context, AssessmentBank bank, It
             body?.Difficulty ?? 0,
             body?.Rubric,
             choices,
+            body?.Kind,
             cancellationToken).ConfigureAwait(false);
         return Results.Ok(item);
     }
@@ -435,6 +479,46 @@ app.MapPost("/studio/items", async (HttpContext context, AssessmentBank bank, It
         return Results.Problem(title: "Item refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
     }
 });
+app.MapPost("/studio/content", async (HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () =>
+    {
+        var limit = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+        if (limit is { IsReadOnly: false })
+            limit.MaxRequestBodySize = 512L * 1024 * 1024;
+        var spool = Path.Combine(Path.GetTempPath(), $"bundle-{Guid.NewGuid():N}.zip");
+        try
+        {
+            await using (var file = File.Create(spool))
+                await context.Request.Body.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            await using var read = File.OpenRead(spool);
+            return Results.Ok(await families.ImportAsync(read, Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context),
+                context.Request.Query["map"].ToString(), cancellationToken).ConfigureAwait(false));
+        }
+        finally
+        {
+            File.Delete(spool);
+        }
+    }).ConfigureAwait(false));
+app.MapGet("/studio/families", async (HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () =>
+    {
+        var (rows, releases) = await families.ListAsync(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false);
+        return Results.Ok(new { families = rows, releases });
+    }).ConfigureAwait(false));
+app.MapPost("/studio/families/{familyId}/preview", async (string familyId, HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () => Results.Ok(await families.PreviewAsync(familyId, Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false))).ConfigureAwait(false));
+app.MapPost("/studio/families/{familyId}/retire", async (string familyId, HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () =>
+    {
+        await families.RetireAsync(familyId, Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false);
+        return Results.NoContent();
+    }).ConfigureAwait(false));
+app.MapPost("/studio/family-statistics", async (HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () => Results.Ok(new { rows = await families.SnapshotAsync(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false) })).ConfigureAwait(false));
+app.MapGet("/studio/family-statistics", async (HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () => Results.Ok(new { rows = await families.LatestStatisticsAsync(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false) })).ConfigureAwait(false));
+app.MapGet("/studio/validator/{sittingId:guid}", async (Guid sittingId, HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
+    await StudioCall(async () => Results.Ok(new { items = await families.ValidatorViewAsync(sittingId, Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false) })).ConfigureAwait(false));
 app.MapGet("/studio/marks", async (HttpContext context, AssessmentBank bank, CancellationToken cancellationToken) =>
 {
     try
@@ -517,6 +601,26 @@ if (args.Contains("--seed-only"))
 
 app.Run();
 
+static async Task<IResult> StudioCall(Func<Task<IResult>> call)
+{
+    try
+    {
+        return await call().ConfigureAwait(false);
+    }
+    catch (UnauthorizedAccessException exception)
+    {
+        return Results.Problem(title: "Studio refused", detail: exception.Message, statusCode: StatusCodes.Status403Forbidden);
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: "Studio refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (System.IO.InvalidDataException exception)
+    {
+        return Results.Problem(title: "Bundle refused", detail: "The bundle is not a readable zip: " + exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+}
+
 static async Task<IResult> Snapshot(HttpContext context, AssessmentOperations operations, string kind, Guid? waveId, CancellationToken cancellationToken)
 {
     try
@@ -554,11 +658,12 @@ public sealed class CoreCaller
 
 public sealed record PilotWrite(Guid WaveId);
 
-public sealed record AnswerBody(Guid ItemId, int Rank, string? ResponseBody);
+/// <summary>ADR-016: the browser names the choice it picked. It cannot send a rank or a level.</summary>
+public sealed record AnswerBody(Guid ItemId, Guid ChoiceId, string? ResponseBody);
 
-public sealed record ItemChoiceWrite(int Rank, string? Label);
+public sealed record ItemChoiceWrite(int Rank, string? Label, bool Correct);
 
-public sealed record ItemWrite(string? SkillCode, string? Prompt, int Difficulty, string? Rubric, ItemChoiceWrite[]? Choices);
+public sealed record ItemWrite(string? SkillCode, string? Prompt, int Difficulty, string? Rubric, ItemChoiceWrite[]? Choices, string? Kind);
 
 public sealed record PanelWrite(string? DomainName, string? ExpertName, string? Credentials);
 

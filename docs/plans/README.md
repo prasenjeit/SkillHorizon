@@ -18,6 +18,7 @@ Every row on this page, every child plan, and every micro-step has one status: `
 - `Current` names the single next child. Only one child is `in-progress` at a time.
 - 07 Mira stays `not-started` until 17 is `done`. It does not block 08 through 17.
 - A later slice in 08 through 17 does not start until the previous one of that series is `done`.
+- 18 to 20 were built together on 3 Dec 2026 for one local review, so all three are `in-progress` at once. This breaks the one-child rule on purpose and ends when the review is done.
 - When 17 is `done`, `Current` returns to 07 Mira. Proposed change: 18 to 20 come first, because sealed levels cannot be trusted until 18 is done.
 
 At the start of a build session, read `Current` and open that child. Do the first `not-started` micro-step. On completion, update that step, then the child, then this page, in that order. Do not mark a parent `done` while a child step is still open.
@@ -45,6 +46,6 @@ At the start of a build session, read `Current` and open that child. Do the firs
 | 15 Assessment bank | [15-assessment-bank.md](15-assessment-bank.md) | done |
 | 16 Assessment operations | [16-assessment-operations.md](16-assessment-operations.md) | done |
 | 17 Platform admin | [17-platform-admin.md](17-platform-admin.md) | done |
-| 18 Assessment integrity | [18-assessment-integrity.md](18-assessment-integrity.md) | not-started |
-| 19 Question families | [19-question-families.md](19-question-families.md) | not-started |
-| 20 Assessment capacity | [20-assessment-capacity.md](20-assessment-capacity.md) | not-started |
+| 18 Assessment integrity | [18-assessment-integrity.md](18-assessment-integrity.md) | in-progress |
+| 19 Question families | [19-question-families.md](19-question-families.md) | in-progress |
+| 20 Assessment capacity | [20-assessment-capacity.md](20-assessment-capacity.md) | in-progress |
