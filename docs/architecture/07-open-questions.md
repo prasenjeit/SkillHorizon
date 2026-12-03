@@ -50,8 +50,9 @@ These are real, and they are not allowed to distract the blocking set.
 | # | Question | Why it matters |
 |---|----------|----------------|
 | A1 | An AI answered 59 of 60 hands-on L3–L5 versions when it could choose which commands to run. Are L3+ results provisional until a manager or expert validates them, or is the sitting proctored? | Multiple choice alone does not prove L3+ for someone using an AI. This decides whether validation is required before a level counts. It extends B7 |
-| A2 | Time limit per item by level, and per sitting | ADR-016 deadlines. Proposed default: 2 min at L1–L2, 5 min at L3, 8 min at L4–L5 |
-| A3 | Items per skill before the staircase stops, and who signs off the estimator | ADR-016. Default 4. A psychometric owner should approve it before results are used for decisions |
+| A2 | Time limit per item by level, and per sitting | ADR-016 deadlines. Reference sitting is 30 minutes. Proposed per item: 2 min at L1–L2, 5 min at L3, 8 min at L4–L5 |
+| A3 | How narrow the band must be before a skill stops, the maximum items per skill, and who signs off the estimator | ADR-016. Reference: at least 3 items, about 8 at most. A psychometric owner should approve it before results are used for decisions |
 | A4 | Pool size per family, and how far ahead of exposure to top it up | ADR-017 storage and repeat guarantee |
 | A5 | Who may run the content importer, and does a release need a second approver? | ADR-018. The importer changes what is served |
 | A6 | Free-text marking is keyword matching today. Is it kept, replaced by expert marking, or dropped for scored sittings? | Keyword marking is easy to game and should not seal a level on its own |
+| A7 | The reference sitting shows right or wrong, the correct option, and "the next question moves up" after every answer. Keep that, show it only after the sitting is sealed, or not at all? | Showing the key during the sitting lets people copy keys and read the staircase. With families every version is different, which lowers the cost, but the direction note still tells the person whether they were right. Decides 18.1 and 19.5 |

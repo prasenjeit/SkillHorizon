@@ -21,7 +21,8 @@ Question families and pools (slice 19), capacity work (slice 20), proctoring, an
 | 18.1 | `choice` gains an opaque `choice_id`. The sitting API sends `choiceId` and label only; the answer API takes `choiceId`. The service looks up the rank itself. The web sitting page changes in the same step | not-started |
 | 18.2 | `served_item` records sitting, item, served time, and deadline. An answer for any other item, a second answer, or an answer after the deadline is refused or stored as timed out | not-started |
 | 18.3 | Item kind `keyed` with one correct choice and an item level. The studio authors keyed items and no longer sets rank from option order. Existing items become `graded` | not-started |
-| 18.4 | Per-skill staircase on the server (steps 1.0, 0.7, 0.5, 0.35; default 4 items per skill). Seal stores the rounded estimate, `measured`, and `items_used`. Contradictory answers seal as `not measured` | not-started |
+| 18.4 | Per-skill staircase on the server, ported from the reference sitting (start from grade and role, steps 1.0, 0.7, 0.5, 0.35, partial = a third of a step, at least 3 items, stop on band or maximum). Seal stores the estimate, band, `measured`, and `items_used`. Contradictory answers seal as `not measured` | not-started |
 | 18.5 | Next-item choice is random within the target level, never repeats an item for the same person, and counts exposure per item | not-started |
-| 18.6 | Per-item and per-sitting time limits, from configuration. The sitting page shows the time left; the server is the clock | not-started |
+| 18.6 | Per-item and per-sitting working-time limits, from configuration. The sitting page shows the time left; the server is the clock. Pause and resume keep the estimate, band, served items and exposure (AE-12) | not-started |
+| 18.6a | Feedback after each answer follows the answer to open question A7. Until it is decided, the page shows "answer saved" only | not-started |
 | 18.7 | Tests: forged rank, foreign item, replay, and late answer cannot change a sealed level. No rank, key, or correct flag appears in any response body or log | not-started |
