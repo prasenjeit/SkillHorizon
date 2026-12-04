@@ -258,6 +258,8 @@ public sealed class FamilyBank
             inserted = await move.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        var followUps = await ImportFollowUps(connection, transaction, families, cancellationToken).ConfigureAwait(false);
+
         await Audit(connection, transaction, actor, "content.imported", releaseId.ToString(), new
         {
             contentVersion = manifest.ContentVersion,
@@ -265,6 +267,8 @@ public sealed class FamilyBank
             families = families.Count,
             instances = inserted,
             skipped = instanceCount - inserted,
+            followUpFamilies = followUps.Families,
+            optionsMapped = followUps.OptionsMapped,
             skillMap = map,
             unapproved = families.Count(family => family.Status != "approved")
         }, cancellationToken).ConfigureAwait(false);
@@ -481,6 +485,153 @@ public sealed class FamilyBank
         return rows;
     }
 
+    /// <summary>
+    /// Fills the follow-up tables from the bundle. Structure (branches, which option is right
+    /// where, which choice is which option) always follows the bundle. Content (reasons, checks,
+    /// proof question, weak check) only fills what is empty, so an edit made in Studio is kept.
+    /// </summary>
+    private static async Task<(int Families, int OptionsMapped)> ImportFollowUps(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        IReadOnlyList<BundleFamily> families,
+        CancellationToken cancellationToken)
+    {
+        foreach (var family in families)
+        {
+            foreach (var text in FollowUpTexts(family))
+                if (text.Contains('{', StringComparison.Ordinal))
+                    throw new InvalidOperationException($"{family.FamilyId} has follow-up text with a placeholder; follow-up text is the same on every platform.");
+        }
+
+        var switched = 0;
+        foreach (var family in families)
+        {
+            var followUp = family.Followup;
+            foreach (var branch in family.Branches ?? [])
+            {
+                string? check = null;
+                followUp?.Proof?.TryGetValue(branch.Id, out check);
+                await using var upsert = new NpgsqlCommand(
+                    """
+                    INSERT INTO assessment.family_branch (family_id, branch, label, correct_option, check_text)
+                    VALUES ($1, $2, $3, $4, $5)
+                    ON CONFLICT (family_id, branch) DO UPDATE SET
+                        label = EXCLUDED.label,
+                        correct_option = EXCLUDED.correct_option,
+                        check_text = COALESCE(NULLIF(assessment.family_branch.check_text, ''), EXCLUDED.check_text)
+                    """,
+                    connection,
+                    transaction);
+                upsert.Parameters.AddWithValue(family.FamilyId);
+                upsert.Parameters.AddWithValue(branch.Id);
+                upsert.Parameters.AddWithValue(branch.Label);
+                upsert.Parameters.AddWithValue(branch.Correct);
+                upsert.Parameters.Add(new NpgsqlParameter { Value = (object?)check ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+                await upsert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var key in (family.Options ?? []).Union(followUp?.Belief?.Keys ?? Enumerable.Empty<string>()))
+            {
+                string? belief = null;
+                followUp?.Belief?.TryGetValue(key, out belief);
+                await using var upsert = new NpgsqlCommand(
+                    """
+                    INSERT INTO assessment.family_option (family_id, option_key, reason)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (family_id, option_key) DO UPDATE SET
+                        reason = COALESCE(NULLIF(assessment.family_option.reason, ''), EXCLUDED.reason)
+                    """,
+                    connection,
+                    transaction);
+                upsert.Parameters.AddWithValue(family.FamilyId);
+                upsert.Parameters.AddWithValue(key);
+                upsert.Parameters.Add(new NpgsqlParameter { Value = (object?)belief ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+                await upsert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (followUp is null)
+                continue;
+            switched++;
+            await using (var upsert = new NpgsqlCommand(
+                """
+                INSERT INTO assessment.followup_family (family_id, enabled, proof_question, weak_check)
+                VALUES ($1, true, $2, $3)
+                ON CONFLICT (family_id) DO UPDATE SET
+                    proof_question = COALESCE(NULLIF(assessment.followup_family.proof_question, ''), EXCLUDED.proof_question),
+                    weak_check = COALESCE(NULLIF(assessment.followup_family.weak_check, ''), EXCLUDED.weak_check)
+                """,
+                connection,
+                transaction))
+            {
+                upsert.Parameters.AddWithValue(family.FamilyId);
+                upsert.Parameters.Add(new NpgsqlParameter { Value = (object?)followUp.ProofQuestion ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+                upsert.Parameters.Add(new NpgsqlParameter { Value = (object?)followUp.Weak ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+                await upsert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        // Which family option each choice is. Versions already in the pool keep their choice ids,
+        // so the match is on the version's content hash and the choice's label.
+        await using (var stage = new NpgsqlCommand(
+            "CREATE TEMP TABLE option_stage (content_hash text NOT NULL, label text NOT NULL, option_key text NOT NULL) ON COMMIT DROP",
+            connection,
+            transaction))
+        {
+            await stage.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await using (var writer = await connection.BeginBinaryImportAsync(
+            "COPY option_stage (content_hash, label, option_key) FROM STDIN (FORMAT BINARY)",
+            cancellationToken).ConfigureAwait(false))
+        {
+            foreach (var family in families)
+            {
+                foreach (var instance in family.Instances ?? [])
+                {
+                    foreach (var choice in instance.Choices.Where(choice => !string.IsNullOrEmpty(choice.OptionKey)))
+                    {
+                        await writer.StartRowAsync(cancellationToken).ConfigureAwait(false);
+                        await writer.WriteAsync(instance.ContentHash, NpgsqlDbType.Text, cancellationToken).ConfigureAwait(false);
+                        await writer.WriteAsync(choice.Label, NpgsqlDbType.Text, cancellationToken).ConfigureAwait(false);
+                        await writer.WriteAsync(choice.OptionKey!, NpgsqlDbType.Text, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            await writer.CompleteAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var map = new NpgsqlCommand(
+            """
+            INSERT INTO assessment.instance_option (instance_id, choice_id, option_key)
+            SELECT instance.instance_id, (choice ->> 'choiceId')::uuid, stage.option_key
+            FROM option_stage AS stage
+            JOIN assessment.instance AS instance ON instance.content_hash = stage.content_hash
+            CROSS JOIN LATERAL jsonb_array_elements(instance.choices) AS choice
+            WHERE choice ->> 'label' = stage.label
+            ON CONFLICT (instance_id, choice_id) DO UPDATE SET option_key = EXCLUDED.option_key
+            """,
+            connection,
+            transaction);
+        var mapped = await map.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return (switched, mapped);
+    }
+
+    private static IEnumerable<string> FollowUpTexts(BundleFamily family)
+    {
+        var followUp = family.Followup;
+        if (followUp is null)
+            yield break;
+        foreach (var text in (followUp.Belief?.Values ?? Enumerable.Empty<string>()).Concat(followUp.Proof?.Values ?? Enumerable.Empty<string>()))
+            yield return text;
+        if (followUp.ProofQuestion is { } question)
+            yield return question;
+        if (followUp.Weak is { } weak)
+            yield return weak;
+        foreach (var branch in family.Branches ?? [])
+            yield return branch.Label;
+    }
+
     private static async Task Audit(NpgsqlConnection connection, NpgsqlTransaction transaction, string actor, string action, string target, object detail, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
@@ -514,7 +665,7 @@ public sealed class FamilyBank
     }
 
     /// <summary>The subject of a bearer core has already accepted, for the audit row.</summary>
-    private static string SubjectOf(string bearer)
+    internal static string SubjectOf(string bearer)
     {
         try
         {
@@ -583,6 +734,33 @@ public sealed class FamilyBank
         public BundleRecord? Record { get; set; }
 
         public List<BundleInstance>? Instances { get; set; }
+
+        public List<BundleBranch>? Branches { get; set; }
+
+        public List<string>? Options { get; set; }
+
+        public BundleFollowUp? Followup { get; set; }
+    }
+
+    private sealed class BundleBranch
+    {
+        public string Id { get; set; } = "";
+
+        public string Label { get; set; } = "";
+
+        public string Correct { get; set; } = "";
+    }
+
+    /// <summary>The first load of follow-up content. After import L&amp;D edit it in Studio.</summary>
+    private sealed class BundleFollowUp
+    {
+        public Dictionary<string, string>? Belief { get; set; }
+
+        public string? ProofQuestion { get; set; }
+
+        public Dictionary<string, string>? Proof { get; set; }
+
+        public string? Weak { get; set; }
     }
 
     private sealed class BundleRecord
@@ -624,6 +802,8 @@ public sealed class FamilyBank
         public Guid ChoiceId { get; set; }
 
         public string Label { get; set; } = "";
+
+        public string? OptionKey { get; set; }
     }
 
     private sealed class BundlePanel

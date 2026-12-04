@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  answerFollowUp,
   answerSitting,
   getAssessment,
+  getLatestResult,
+  getSkills,
+  type LatestResult,
+  type PersonSkill,
   openSittingPanel,
   sealSitting,
   startSitting,
   type AssessmentSummary,
   type OpenSitting,
-  type SealedSkill,
+  type SittingFollowUp,
   type SittingItem,
   type SkillGap,
 } from "./api";
 import { PageHead } from "./frame";
-import { useTitle } from "./ui";
+import { gapText, levelLabel, useTitle } from "./ui";
 
 /**
  * The employee sitting. ADR-016: the page sends which option was picked, by
@@ -26,14 +31,17 @@ export function Sitting() {
   const [choiceId, setChoiceId] = useState<string | null>(null);
   const [responseBody, setResponseBody] = useState("");
   const [gap, setGap] = useState<SkillGap[] | null>(null);
-  const [sealed, setSealed] = useState<SealedSkill[] | null>(null);
+  const [result, setResult] = useState<LatestResult | null>(null);
+  const [targets, setTargets] = useState<PersonSkill[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const next = await getAssessment();
+      const [next, latest, skills] = await Promise.all([getAssessment(), getLatestResult(), getSkills().catch(() => [] as PersonSkill[])]);
       setSummary(next);
+      setResult(latest);
+      setTargets(skills);
       if (next.gap.length > 0) setGap(next.gap);
       setProblem(null);
     } catch (error) {
@@ -67,8 +75,8 @@ export function Sitting() {
           <button type="button" className="team-retry" onClick={() => void load()}>Try again</button>
         </p>
       ) : null}
-      {sealed ? <SealedList skills={sealed} /> : null}
-      {shownGap ? (
+      {result ? <ResultCard result={result} targets={targets} /> : null}
+      {shownGap && !result ? (
         <article className="surface-card">
           <header>
             <div>
@@ -107,6 +115,25 @@ export function Sitting() {
         </article>
       ) : null}
       {!shownGap && open?.notice ? <p className="sit-note" role="status">{open.notice}</p> : null}
+      {!shownGap && open?.followUp ? (
+        <FollowUpForm
+          key={open.followUp.stepId}
+          followUp={open.followUp}
+          choiceId={choiceId}
+          pending={pending}
+          onChoice={setChoiceId}
+          onSubmit={() => {
+            if (choiceId === null) return;
+            setPending(true);
+            void answerFollowUp({ token: open.token, sittingId: open.sittingId, stepId: open.followUp!.stepId, optionId: choiceId })
+              .then(show)
+              .catch((error: unknown) => {
+                setProblem(error instanceof Error ? error.message : "That answer was not saved.");
+              })
+              .finally(() => setPending(false));
+          }}
+        />
+      ) : null}
       {!shownGap && open?.item ? (
         <ItemForm
           key={open.item.itemId}
@@ -166,11 +193,11 @@ export function Sitting() {
             onClick={() => {
               setPending(true);
               void sealSitting({ token: open.token, sittingId: open.sittingId })
-                .then((next) => {
+                .then(async (next) => {
                   setGap(next.gap);
-                  setSealed(next.skills);
                   setOpen(null);
                   setProblem(null);
+                  setResult(await getLatestResult());
                 })
                 .catch((error: unknown) => {
                   setProblem(error instanceof Error ? error.message : "The result could not be sealed.");
@@ -322,27 +349,141 @@ function ItemForm({
   );
 }
 
-function SealedList({ skills }: { skills: SealedSkill[] }) {
+// Follow-up pilot: a choice-only follow-up to the last answer. No clock, and it never changes the level.
+function FollowUpForm({
+  followUp,
+  choiceId,
+  pending,
+  onChoice,
+  onSubmit,
+}: {
+  followUp: SittingFollowUp;
+  choiceId: string | null;
+  pending: boolean;
+  onChoice: (choiceId: string) => void;
+  onSubmit: () => void;
+}) {
+  const letters = "ABCDEFGH";
   return (
-    <article className="surface-card">
+    <form
+      className="sit2 sit2-followup"
+      data-stage={followUp.stage}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <div className="sit2-head">
+        <div>
+          <span className="sit2-eyebrow">{followUp.stage === "why" ? "Follow-up to your last answer" : "Follow-up · one more"}</span>
+          <b>{followUp.skillName}</b>
+        </div>
+      </div>
+      <div className="sit2-box">
+        <div className="sit2-top">
+          <b>{followUp.stage === "why" ? "Why" : "Prove it"}</b>
+          <span>No time limit · does not change your level</span>
+        </div>
+        {followUp.youChose ? (
+          <p className="sit2-youchose">
+            <small>You chose</small>
+            {followUp.youChose}
+          </p>
+        ) : null}
+        <p className="sit2-stem">{followUp.question}</p>
+        <fieldset className="sit2-opts">
+          <legend className="sr">Choose one</legend>
+          {followUp.options.map((option, index) => (
+            <label key={option.choiceId} className={choiceId === option.choiceId ? "sit2-opt picked" : "sit2-opt"}>
+              <input type="radio" name="followup" checked={choiceId === option.choiceId} onChange={() => onChoice(option.choiceId)} />
+              <i>{letters[index] ?? index + 1}</i>
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="sit2-foot">
+          <span>This explains your answer. It has no time limit and does not change your level.</span>
+          <button type="submit" className="draft-publish" disabled={pending || choiceId === null}>
+            Save and continue
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+/** The latest sealed result: when, the level per area, and the answers behind it. */
+function ResultCard({ result, targets }: { result: LatestResult; targets: PersonSkill[] }) {
+  const answered = result.areas.reduce((sum, area) => sum + area.answered, 0);
+  const keyed = result.areas.reduce((sum, area) => sum + area.keyed, 0);
+  const right = result.areas.reduce((sum, area) => sum + area.right, 0);
+  const graded = result.areas.reduce((sum, area) => sum + area.gradedLevels.length, 0);
+  const sealedOn = new Date(result.sealedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  return (
+    <article className="surface-card result-card" data-result={result.resultId}>
       <header>
         <div>
-          <h2>Sealed levels</h2>
-          <p className="card-note">Worked out on the server from your answers</p>
+          <h2>Your result</h2>
+          <p className="card-note">Sealed {sealedOn}</p>
         </div>
       </header>
-      <ul className="gap-list">
-        {skills.map((skill) => (
-          <li key={skill.skillCode}>
-            <b>{skill.skillName}</b>
-            <span>
-              {skill.measured && skill.estimate !== null
-                ? `Level ${skill.estimate.toFixed(1)} · ${skill.itemsUsed} questions`
-                : `Not measured · ${skill.itemsUsed} questions — the answers pointed in different directions or time ran out`}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <p className="result-status">
+        You have taken this round's assessment. Each round allows one sitting; a new round opens when learning and development start one.
+      </p>
+      {result.fromAnswers ? (
+        <p className="result-score">
+          You answered <b>{answered}</b> questions.
+          {keyed > 0 ? <> On questions with one right answer you got <b>{right} of {keyed}</b> right.</> : null}
+          {graded > 0 ? <> {graded} {graded === 1 ? "was a graded question" : "were graded questions"}: each option stands for a level, so there is no right or wrong, only the level you picked.</> : null}
+          {" "}Your level comes from how hard the questions were and how you answered them, not from a count alone.
+        </p>
+      ) : (
+        <p className="result-demo" role="note">
+          This result was loaded as demonstration data, without answers, so there is no score to show. The levels are as loaded.
+        </p>
+      )}
+      <div className="team-scroll">
+        <table className="team-table result-table">
+          <thead>
+            <tr>
+              <th>Area</th>
+              <th>Your level</th>
+              <th>Target</th>
+              {result.fromAnswers ? <><th>Answered</th><th>Right answers</th><th>Graded: levels you picked</th></> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {result.areas.map((area) => {
+              const target = targets.find((row) => row.skillCode === area.skillCode);
+              const atTarget = target ? area.measured && area.levelRank >= target.targetRank : false;
+              const note = result.followUps.find((row) => row.skillCode === area.skillCode)?.note;
+              return (
+                <tr key={area.skillCode}>
+                  <td>
+                    <b>{area.skillName}</b>
+                    {note ? <small className="sit-followup-note">Follow-ups: {note} This does not change the level.</small> : null}
+                  </td>
+                  <td className={area.measured ? (atTarget ? "result-good" : "result-gap") : "result-muted"}>
+                    {area.measured ? levelLabel(area.levelRank, area.levelName) : "Not measured"}
+                  </td>
+                  <td>{target ? levelLabel(target.targetRank, target.targetName) : "—"}</td>
+                  {result.fromAnswers ? (
+                    <>
+                      <td>{area.answered}</td>
+                      <td>
+                        {area.keyed > 0 ? `${area.right} of ${area.keyed}` : "—"}
+                        {area.hardest > 0 ? <small className="result-muted">hardest right: L{area.hardest}</small> : null}
+                        {area.timedOut > 0 ? <small className="result-muted">{area.timedOut} ran out of time</small> : null}
+                      </td>
+                      <td>{area.gradedLevels.length > 0 ? area.gradedLevels.map((level) => `L${level}`).join(", ") : "—"}</td>
+                    </>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </article>
   );
 }
@@ -354,7 +495,10 @@ function GapList({ gap }: { gap: SkillGap[] }) {
         {gap.map((skill) => (
           <li key={skill.skillName}>
             <b>{skill.skillName}</b>
-            <span>{skill.currentName || "Not measured"} · target {skill.targetName}</span>
+            <span>
+              {skill.currentName ? levelLabel(skill.currentRank, skill.currentName) : "Not measured yet"} → needs {levelLabel(skill.targetRank, skill.targetName)} ·{" "}
+              {gapText(skill.currentRank, skill.targetRank, Boolean(skill.currentName))}
+            </span>
           </li>
         ))}
       </ul>

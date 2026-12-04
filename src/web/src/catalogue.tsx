@@ -10,6 +10,7 @@ import {
 } from "./api";
 import { ActivationPage, ApprovalsPage, OverviewPage, RequestsPage, TaxonomyPage, WorkspacePage } from "./ld";
 import { EnginePage, StudioPage } from "./studio";
+import { TablesPage } from "./tables";
 import { OperationsPage } from "./operations";
 import { formatAsOf, useTitle } from "./ui";
 
@@ -29,6 +30,7 @@ const studioNav = [
   { id: "marking", icon: "◇", label: "Rubric & marking" },
   { id: "panel", icon: "✓", label: "SME panel" },
   { id: "bank", icon: "→", label: "Item bank" },
+  { id: "tables", icon: "▤", label: "Rules & wording" },
   { id: "scorecard", icon: "▦", label: "Programme scorecard" },
   { id: "operations", icon: "◔", label: "Assessment operations" },
   { id: "declared", icon: "◎", label: "Declared vs assessed" },
@@ -107,6 +109,7 @@ type StudioId = "studio" | "scorecard" | "operations" | "declared" | "pilot" | "
 
 function StudioScreen({ id }: { id: string }) {
   if (id === "engine") return <EnginePage />;
+  if (id === "tables") return <TablesPage />;
   if (id === "bank" || id === "marking" || id === "panel") return <StudioPage screen={id} />;
   return <OperationsPage screen={id as StudioId} />;
 }

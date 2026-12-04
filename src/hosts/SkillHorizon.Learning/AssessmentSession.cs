@@ -31,13 +31,13 @@ public sealed record SittingItem(
 
 public sealed record SittingProgress(int SkillNumber, int SkillCount, int ItemNumber, int SittingSecondsLeft);
 
-public sealed record OpenSitting(Guid SittingId, SittingItem? Item, bool ReadyToSeal, SittingProgress? Progress, string? Notice);
+public sealed record OpenSitting(Guid SittingId, SittingItem? Item, bool ReadyToSeal, SittingProgress? Progress, string? Notice, SittingFollowUp? FollowUp = null);
 
 public sealed record OpenedPanel(string PanelId, string Title, string Body, int OpensLeft);
 
-public sealed record SealedSitting(Guid ResultId, IReadOnlyList<SkillGapView> Gap, IReadOnlyList<SealedSkillView> Skills);
+public sealed record SealedSitting(Guid ResultId, IReadOnlyList<SkillGapView> Gap, IReadOnlyList<SealedSkillView> Skills, IReadOnlyList<FollowUpSummary>? FollowUps = null);
 
-public sealed record SealedSkillView(string SkillCode, string SkillName, bool Measured, decimal? Estimate, int ItemsUsed);
+public sealed record SealedSkillView(string SkillCode, string SkillName, bool Measured, decimal? Estimate, int ItemsUsed, int Rank, string LevelName);
 
 public sealed record SkillGapView(string SkillName, string CurrentName, int CurrentRank, string TargetName, int TargetRank);
 
@@ -50,7 +50,7 @@ public sealed record SkillGapView(string SkillName, string CurrentName, int Curr
 /// estimate for the skill. The sealed level is that estimate; a skill whose
 /// answers contradict each other is sealed as not measured.
 /// </summary>
-public sealed class AssessmentSession
+public sealed partial class AssessmentSession
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -116,6 +116,9 @@ public sealed class AssessmentSession
         Outcome outcome;
         int? gradedRank = null;
         Guid? storedChoice = null;
+        var thetaBefore = served.InstanceId is not null
+            ? await Theta(connection, transaction, sittingId, served.SkillCode, cancellationToken).ConfigureAwait(false)
+            : 0;
         if (served.InstanceId is Guid instanceId)
         {
             var correct = await InstanceKey(connection, transaction, instanceId, choiceId, cancellationToken).ConfigureAwait(false);
@@ -153,6 +156,8 @@ public sealed class AssessmentSession
         }
 
         await Close(connection, transaction, sittingId, served, outcome, storedChoice, gradedRank, responseBody, now, cancellationToken).ConfigureAwait(false);
+        if (served.InstanceId is Guid answered)
+            await MaybeAddWhyStep(connection, transaction, sittingId, served.ServedId, served.SkillCode, answered, choiceId, outcome, thetaBefore, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return await Current(sittingId, resume: false, "Answer saved.", cancellationToken).ConfigureAwait(false);
     }
@@ -296,7 +301,23 @@ public sealed class AssessmentSession
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             var sitting = await LockSitting(connection, transaction, sittingId, cancellationToken).ConfigureAwait(false);
             var now = DateTimeOffset.UtcNow;
+            // A follow-up to the last answer comes before the next question. It has no clock.
+            if (await OpenFollowUp(connection, transaction, sittingId, cancellationToken).ConfigureAwait(false) is { } followUp)
+            {
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return new OpenSitting(sittingId, null, false, null, notice, followUp);
+            }
+
             var served = await OpenServed(connection, transaction, sittingId, forUpdate: true, cancellationToken).ConfigureAwait(false);
+            if (served is not null && _rules.ObjectiveOnly && await IsWritten(connection, transaction, served, cancellationToken).ConfigureAwait(false))
+            {
+                // A written question served before objective-only was switched on is set aside, not scored.
+                await Close(connection, transaction, sittingId, served, Outcome.Voided, null, null, null, now, cancellationToken).ConfigureAwait(false);
+                notice ??= "A written question was set aside. This assessment uses choice questions only for now.";
+                sitting = await LockSitting(connection, transaction, sittingId, cancellationToken).ConfigureAwait(false);
+                served = null;
+            }
+
             if (served is not null)
             {
                 if (now <= served.DeadlineAt)
@@ -489,7 +510,7 @@ public sealed class AssessmentSession
               AND item.retired_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM assessment.served AS served WHERE served.sitting_id = $2 AND served.item_id = item.item_id)
               AND NOT EXISTS (SELECT 1 FROM assessment.subject_seen AS seen WHERE seen.subject_id = $3 AND seen.item_id = item.item_id)
-              AND (item.kind = 'free_text'
+              AND ((item.kind = 'free_text' AND NOT $6)
                    OR (item.kind = 'graded' AND (SELECT count(*) FROM assessment.choice AS choice WHERE choice.item_id = item.item_id) >= 2)
                    OR (item.kind = 'keyed' AND EXISTS (SELECT 1 FROM assessment.choice AS choice WHERE choice.item_id = item.item_id AND choice.is_correct)))
             ORDER BY abs(item.difficulty - $4), (SELECT count(*) FROM assessment.subject_seen AS shown WHERE shown.item_id = item.item_id) >= $5, (SELECT count(*) FROM assessment.subject_seen AS shown WHERE shown.item_id = item.item_id), random()
@@ -503,6 +524,7 @@ public sealed class AssessmentSession
             command.Parameters.AddWithValue(sitting.SubjectId);
             command.Parameters.AddWithValue(target);
             command.Parameters.AddWithValue(ceiling);
+            command.Parameters.AddWithValue(_rules.ObjectiveOnly);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 item = (reader.GetGuid(0), reader.GetInt32(1));
@@ -530,6 +552,8 @@ public sealed class AssessmentSession
               AND NOT EXISTS (SELECT 1 FROM assessment.subject_family AS seen WHERE seen.subject_id = $2 AND seen.family_id = family.family_id)
               AND EXISTS (SELECT 1 FROM assessment.instance AS instance WHERE instance.family_id = family.family_id AND instance.served_at IS NULL)
             ORDER BY abs(family.level - $3),
+                     -- Follow-up pilot: among families equally near the target, prefer one with follow-ups.
+                     $5 AND EXISTS (SELECT 1 FROM assessment.followup_family AS pilot WHERE pilot.family_id = family.family_id AND pilot.enabled) DESC,
                      COALESCE(shown.people, 0) >= $4,
                      family.facet IN (SELECT facet FROM met),
                      COALESCE(shown.people, 0),
@@ -543,6 +567,7 @@ public sealed class AssessmentSession
             command.Parameters.AddWithValue(sitting.SubjectId);
             command.Parameters.AddWithValue(target);
             command.Parameters.AddWithValue(ceiling);
+            command.Parameters.AddWithValue(_rules.FollowUps && _rules.PreferFollowUpFamilies);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 families.Add((reader.GetString(0), reader.GetInt32(1)));
@@ -589,6 +614,15 @@ public sealed class AssessmentSession
         }
 
         return next;
+    }
+
+    private static async Task<bool> IsWritten(NpgsqlConnection connection, NpgsqlTransaction transaction, Served served, CancellationToken cancellationToken)
+    {
+        if (served.ItemId is not Guid itemId)
+            return false;
+        await using var command = new NpgsqlCommand("SELECT kind = 'free_text' FROM assessment.item WHERE item_id = $1", connection, transaction);
+        command.Parameters.AddWithValue(itemId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private static async Task<Guid?> Claim(NpgsqlConnection connection, NpgsqlTransaction transaction, string familyId, CancellationToken cancellationToken)
@@ -988,7 +1022,8 @@ public sealed class AssessmentSession
             throw new InvalidOperationException("The core API refused the sealed result.");
         await _progress.CompleteAssessmentAsync(grant.SubjectId, grant.BenchmarkVersionId, resultId, cancellationToken).ConfigureAwait(false);
         var document = JsonSerializer.Deserialize<GapDocument>(body, Json) ?? new GapDocument([]);
-        return new SealedSitting(resultId, document.Gap ?? [], skills);
+        var followUps = await FollowUpSummaries(resultId, cancellationToken).ConfigureAwait(false);
+        return new SealedSitting(resultId, document.Gap ?? [], skills, followUps);
     }
 
     /// <summary>
@@ -1114,7 +1149,9 @@ public sealed class AssessmentSession
                 reader.GetString(1),
                 isMeasured,
                 reader.IsDBNull(6) ? null : reader.GetDecimal(6),
-                reader.GetInt32(7)));
+                reader.GetInt32(7),
+                reader.GetInt32(2),
+                reader.GetString(4)));
         }
 
         return (measured.ToArray(), skills.ToArray());

@@ -4,7 +4,7 @@ Working checklists for the build. The short order is [the sequencing note](../ar
 
 ## Current
 
-Under review: 18 to 20 (built 3 Dec 2026, waiting for the owner's local review). Next slice after that: [07 Mira](07-mira.md), rewritten on 3 Dec from the prototype's employee conversation (ADR-019 to ADR-023). Then [21 Mira coaching](21-mira-coaching.md) and [22 Measurement ladder](22-measurement-ladder.md).
+Under review: 18 to 20 (built 3 Dec 2026, waiting for the owner's local review). In progress: [07 Mira](07-mira.md), 07.1 to 07.7 built 3 Dec 2026 with OpenAI as the first model (M1). Rewritten on 3 Dec from the prototype's employee conversation (ADR-019 to ADR-023). Then [21 Mira coaching](21-mira-coaching.md) and [22 Measurement ladder](22-measurement-ladder.md).
 
 Slices 00 through 17 are done. [07 Mira](07-mira.md) is the next child.
 
@@ -35,7 +35,7 @@ At the start of a build session, read `Current` and open that child. Do the firs
 | 04 Paths | [04-paths.md](04-paths.md) | done |
 | 05 Practice | [05-practice.md](05-practice.md) | done |
 | 06 Territories | [06-territories.md](06-territories.md) | done |
-| 07 Mira | [07-mira.md](07-mira.md) | not-started |
+| 07 Mira | [07-mira.md](07-mira.md) | in-progress |
 | 08 Employee home | [08-employee-home.md](08-employee-home.md) | done |
 | 09 Employee tasks | [09-employee-tasks.md](09-employee-tasks.md) | done |
 | 10 Manager workspace | [10-manager-workspace.md](10-manager-workspace.md) | done |
@@ -51,3 +51,4 @@ At the start of a build session, read `Current` and open that child. Do the firs
 | 20 Assessment capacity | [20-assessment-capacity.md](20-assessment-capacity.md) | in-progress |
 | 21 Mira coaching | [21-mira-coaching.md](21-mira-coaching.md) | not-started |
 | 22 Measurement ladder | [22-measurement-ladder.md](22-measurement-ladder.md) | not-started |
+| 23 Follow-up pilot | [23-follow-up-pilot.md](23-follow-up-pilot.md) | in-progress |

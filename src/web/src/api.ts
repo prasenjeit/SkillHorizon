@@ -51,8 +51,8 @@ async function readError(response: Response): Promise<string> {
   return "That request was not accepted.";
 }
 
-export async function signIn(subjectId: string): Promise<ShellState> {
-  const response = await postJson("/api/signin", { subjectId });
+export async function signIn(subjectId: string, password: string): Promise<ShellState> {
+  const response = await postJson("/api/signin", { subjectId, password });
   if (response.status === 204) return getShell();
   throw new Error(await readError(response));
 }
@@ -198,9 +198,26 @@ export type OpenSitting = {
   readyToSeal: boolean;
   progress: SittingProgress | null;
   notice: string | null;
+  followUp?: SittingFollowUp | null;
 };
 
-export type SealedSkill = { skillCode: string; skillName: string; measured: boolean; estimate: number | null; itemsUsed: number };
+/** Follow-up pilot: a choice-only follow-up to the last answer. Which option is sound stays on the server. */
+export type SittingFollowUp = { stepId: string; stage: "why" | "proof"; skillName: string; question: string; youChose: string | null; options: SittingChoice[] };
+
+/** What the follow-ups in one area showed. It explains the level; it never moves it. */
+export type FollowUpSummary = { skillCode: string; skillName: string; asked: number; sound: number; proofAsked: number; proofSound: number; note: string };
+
+/** keyed: questions with one right option. gradedLevels: the level of the option picked on each graded question. */
+export type ResultArea = { skillCode: string; skillName: string; levelRank: number; levelName: string; measured: boolean; answered: number; keyed: number; right: number; timedOut: number; hardest: number; gradedLevels: number[] };
+export type LatestResult = { resultId: string; sealedAt: string; fromAnswers: boolean; areas: ResultArea[]; followUps: FollowUpSummary[] };
+
+/** The person's latest sealed result with the answers behind it, readable at any time. Null before a first seal. */
+export async function getLatestResult(): Promise<LatestResult | null> {
+  const body = await readJson<{ result?: LatestResult | null }>("/api/assessment/result");
+  return body.result ?? null;
+}
+
+export type SealedSkill = { skillCode: string; skillName: string; measured: boolean; estimate: number | null; itemsUsed: number; rank: number; levelName: string };
 
 export type EmployeeHome = {
   atTarget: number;
@@ -303,6 +320,22 @@ export async function answerSitting(body: {
     readyToSeal: next.readyToSeal,
     progress: next.progress ?? null,
     notice: next.notice ?? null,
+    followUp: next.followUp ?? null,
+  };
+}
+
+export async function answerFollowUp(body: { token: string; sittingId: string; stepId: string; optionId: string }): Promise<OpenSitting> {
+  const response = await postJson("/api/sittings/followup", body);
+  if (!response.ok) throw new Error(await readError(response));
+  const next = (await response.json()) as Omit<OpenSitting, "token">;
+  return {
+    token: body.token,
+    sittingId: body.sittingId,
+    item: next.item ?? null,
+    readyToSeal: next.readyToSeal,
+    progress: next.progress ?? null,
+    notice: next.notice ?? null,
+    followUp: next.followUp ?? null,
   };
 }
 
@@ -436,11 +469,11 @@ export async function getIntake(path: "/api/studio/overview" | "/api/studio/roll
   return { launchCount: body.launchCount ?? 0, rollingCount: body.rollingCount ?? 0, rolling: body.rolling ?? [] };
 }
 
-export async function sealSitting(body: { token: string; sittingId: string }): Promise<{ gap: SkillGap[]; skills: SealedSkill[] }> {
+export async function sealSitting(body: { token: string; sittingId: string }): Promise<{ gap: SkillGap[]; skills: SealedSkill[]; followUps: FollowUpSummary[] }> {
   const response = await postJson("/api/sittings/seal", body);
   if (!response.ok) throw new Error(await readError(response));
-  const sealed = (await response.json()) as { gap?: SkillGap[]; skills?: SealedSkill[] };
-  return { gap: sealed.gap ?? [], skills: sealed.skills ?? [] };
+  const sealed = (await response.json()) as { gap?: SkillGap[]; skills?: SealedSkill[]; followUps?: FollowUpSummary[] };
+  return { gap: sealed.gap ?? [], skills: sealed.skills ?? [], followUps: sealed.followUps ?? [] };
 }
 
 /** ADR-018: the bundle goes as one zip; the learning service checks its signature and hashes. */
@@ -476,6 +509,28 @@ export type FamilySummary = {
   reviewerName: string;
   statusLabel: string;
 };
+
+export type FollowUpRuleRow = { level: number; ask: "none" | "surprise" | "always"; surpriseMargin: number; reasonsShown: number; askProof: boolean; whyQuestion: string; unsureText: string; proofQuestion: string; updatedBy: string; updatedAt: string };
+export type FamilyBranchRow = { branch: string; label: string; correctOption: string; checkText: string | null };
+export type FamilyOptionRow = { optionKey: string; reason: string | null; rightIn: string[] };
+export type FollowUpFamilyRow = { familyId: string; title: string; level: number; hasFollowUps: boolean; enabled: boolean; proofQuestion: string | null; weakCheck: string | null; branches: FamilyBranchRow[]; options: FamilyOptionRow[] };
+export type SettingRow = { scope: "assessment" | "assistant"; name: string; value: string; kind: "text" | "int" | "number" | "bool"; description: string; updatedBy: string; updatedAt: string };
+export type TextRow = { key: string; body: string; note: string; updatedBy: string; updatedAt: string };
+export type TableChangeRow = { table: string; key: string; oldValue: string | null; newValue: string; changedBy: string; changedAt: string };
+export type StudioTables = { rules: FollowUpRuleRow[]; families: FollowUpFamilyRow[]; settings: SettingRow[]; texts: TextRow[]; changes: TableChangeRow[] };
+export type TableEdit = { table: string; key: string; key2?: string; field: string; value: string };
+
+/** Follow-up rules and content, sitting settings, and HALO's settings and wording, as rows L&D edit. */
+export async function getStudioTables(): Promise<StudioTables> {
+  return readJson<StudioTables>("/api/studio/tables");
+}
+
+/** One edit; the reply is the tables as they now stand. Every edit is audited with its old and new value. */
+export async function editStudioTable(edit: TableEdit): Promise<StudioTables> {
+  const response = await postJson("/api/studio/tables", edit);
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as StudioTables;
+}
 
 export type ContentRelease = { releaseId: string; contentVersion: string; importedBy: string; importedAt: string; familyCount: number; instanceCount: number; skillMap: string };
 
@@ -1374,4 +1429,41 @@ export function useShell() {
   }, [reload]);
 
   return { shell, setShell, problem, reload };
+}
+
+export type AssistantChip = { id: string; label: string; action: "open" | "ask"; target?: string | null };
+
+export type AssistantCardRow = { label: string; value: string; tone?: string | null };
+
+export type AssistantCard = { kind: string; title: string; rows: AssistantCardRow[]; link?: string | null; linkLabel?: string | null };
+
+export type AssistantMessage = {
+  messageId: string;
+  sender: "assistant" | "person";
+  kind: string;
+  text: string;
+  card?: AssistantCard | null;
+  chips: AssistantChip[];
+  wordedBy: string;
+  at: string;
+};
+
+export type AssistantConversation = {
+  assistantName: string;
+  assistantMeaning: string;
+  freeQuestions: boolean;
+  messages: AssistantMessage[];
+  chips: AssistantChip[];
+  briefedAt?: string | null;
+};
+
+export function getConversation(): Promise<AssistantConversation> {
+  return readJson<AssistantConversation>("/api/assistant");
+}
+
+export async function askAssistant(body: { text?: string; chipId?: string }): Promise<AssistantMessage[]> {
+  const response = await postJson("/api/assistant/messages", body);
+  if (!response.ok) throw new Error(await readError(response));
+  const reply = (await response.json()) as { messages?: AssistantMessage[] };
+  return reply.messages ?? [];
 }

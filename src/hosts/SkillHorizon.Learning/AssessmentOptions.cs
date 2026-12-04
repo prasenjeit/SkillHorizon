@@ -37,6 +37,25 @@ public sealed class AssessmentOptions
     /// <summary>How long a sitting grant read from core is reused.</summary>
     public int GrantCacheSeconds { get; set; } = 60;
 
+    /// <summary>
+    /// Serve only questions with choices (graded or keyed). Written (free-text) questions wait
+    /// until marking them is proven against SMEs. Set false to serve them again.
+    /// </summary>
+    public bool ObjectiveOnly { get; set; } = true;
+
+    /// <summary>
+    /// Follow-up pilot: after a family question that carries follow-up material, ask a
+    /// choice-only "why" (L2 on a surprise, L3 and up always) and, from L4, "which check
+    /// would prove it". Follow-up answers explain a level; they never move it.
+    /// </summary>
+    public bool FollowUps { get; set; } = true;
+
+    /// <summary>
+    /// Pilot only: among families equally near the target level, serve one that has follow-ups
+    /// first, so the pilot gathers answers. Turn off once the pilot has enough.
+    /// </summary>
+    public bool PreferFollowUpFamilies { get; set; } = true;
+
     public StairRules Rules => new(Math.Max(1, MinItems), Math.Max(MinItems, MaxItems), StopBand);
 
     public int SecondsFor(int difficulty)

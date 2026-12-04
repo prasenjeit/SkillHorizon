@@ -128,6 +128,12 @@ services:
       SKILLHORIZON_SECRET_CONTENT_SIGNING_KEY: local-content-key-not-for-production
       # Local review only: lets the C-01 pilot import before SME sign-off. Never set in a real zone.
       SkillHorizon__Assessment__AllowUnapprovedContent: "true"
+      # Plan 07, M1. Empty = no model connected; the conversation still works without one.
+      # Local development only: set ASSISTANT_PROVIDER=openai, ASSISTANT_MODEL and OPENAI_API_KEY in your shell.
+      # A client zone uses azure-openai in the client's own subscription and region.
+      SkillHorizon__Assistant__Provider: ${ASSISTANT_PROVIDER:-}
+      SkillHorizon__Assistant__Model: ${ASSISTANT_MODEL:-}
+      SKILLHORIZON_SECRET_ASSISTANT_MODEL_KEY: ${OPENAI_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -146,6 +152,8 @@ services:
       SkillHorizon__ZoneId: local
       SkillHorizon__ApiUrl: http://api:8080
       SkillHorizon__LearningUrl: http://learning:8080
+      # One shared sign-in password for local accounts. Set it in the untracked .env; empty means nobody can sign in.
+      SkillHorizon__SignInPassword: ${SKILLHORIZON_SIGNIN_PASSWORD:-}
       SkillHorizon__DevIdentities: person-multi|LE-LOCAL|person-multi;person-single|LE-LOCAL|person-single;person-unmapped|LE-OTHER|person-unmapped;person-nogrant|LE-LOCAL|person-nogrant;person-ld|LE-LOCAL|person-ld;person-lead|LE-LOCAL|person-lead;person-north|LE-NORTH|person-north;person-admin|LE-LOCAL|person-admin;load-{1..40}|LE-LOCAL|Load person
     depends_on:
       api:

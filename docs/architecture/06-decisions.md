@@ -268,6 +268,8 @@ The core does not use event sourcing, a generic repository, or a distributed tra
 
 ## ADR-019 — Mira says only what the record says
 
+> 3 Dec 2026: the employee assistant is named HALO (Horizon Advisor for Level-up Opportunities). ADR-019 to ADR-023 keep "Mira" as the working name.
+
 **Status.** Proposed.
 
 **Context.** The employee home in the reference prototype is a conversation with Mira. She greets the person, reads back their skills and results, builds their path, closes steps, warns when a date is at risk, and answers questions. Every number she says (a level, a band, a date, a count of questions) is something a person may act on or repeat to a manager. A language model that writes those numbers itself will sometimes write a wrong one, and nobody can tell which.

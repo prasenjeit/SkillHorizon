@@ -2,6 +2,7 @@ using Npgsql;
 using SkillHorizon.Database;
 using SkillHorizon.Hosting;
 using SkillHorizon.Learning;
+using SkillHorizon.Learning.Assistant;
 
 var builder = WebApplication.CreateBuilder(args);
 var options = builder.BindSkillHorizonOptions();
@@ -84,6 +85,60 @@ builder.Services.AddSingleton(serviceProvider => new AssessmentOperations(
 builder.Services.AddSingleton(serviceProvider => new AssessmentBank(
     serviceProvider.GetRequiredService<NpgsqlDataSource>(),
     serviceProvider.GetRequiredService<CoreCaller>().Client));
+var assistantOptions = builder.Configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>() ?? new AssistantOptions();
+builder.Services.AddSingleton(assistantOptions);
+builder.Services.AddHttpClient("assistant-model");
+builder.Services.AddSingleton<IAssistantModel>(serviceProvider =>
+{
+    // M1: OpenAI for local development, Azure OpenAI in a client zone. Anything else is "not connected".
+    var provider = assistantOptions.Provider.Trim().ToLowerInvariant();
+    if (provider is not ("openai" or "azure-openai") || string.IsNullOrWhiteSpace(assistantOptions.Model))
+        return new NotConnectedModel();
+    string key;
+    try
+    {
+        key = serviceProvider.GetRequiredService<ISecretStore>()
+            .GetRequiredAsync(assistantOptions.KeySecretName, CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+    }
+    catch (InvalidOperationException)
+    {
+        serviceProvider.GetRequiredService<ILogger<EmployeeAssistant>>().LogWarning("assistant.model_key_missing {Secret}", assistantOptions.KeySecretName);
+        return new NotConnectedModel();
+    }
+    var http = serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient("assistant-model");
+    // The per-call limit comes from the settings table and is applied per request; this is only a backstop.
+    http.Timeout = TimeSpan.FromMinutes(2);
+    return new OpenAiChatModel(http, assistantOptions, key);
+});
+builder.Services.AddSingleton(serviceProvider => new FactReader(
+    serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+    serviceProvider.GetRequiredService<ProgressData>().Source,
+    serviceProvider.GetRequiredService<CoreCaller>().Client));
+builder.Services.AddSingleton(serviceProvider => new AssistantTextStore(serviceProvider.GetRequiredService<ProgressData>().Source));
+builder.Services.AddSingleton(serviceProvider => new TableSettings(
+    serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+    serviceProvider.GetRequiredService<ProgressData>().Source,
+    serviceProvider.GetRequiredService<AssessmentOptions>(),
+    assistantOptions,
+    serviceProvider.GetRequiredService<ILogger<TableSettings>>()));
+builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<TableSettings>());
+builder.Services.AddSingleton(serviceProvider => new StudioTables(
+    serviceProvider.GetRequiredService<NpgsqlDataSource>(),
+    serviceProvider.GetRequiredService<ProgressData>().Source,
+    serviceProvider.GetRequiredService<AssessmentBank>(),
+    serviceProvider.GetRequiredService<TableSettings>(),
+    serviceProvider.GetRequiredService<AssistantTextStore>()));
+builder.Services.AddSingleton(serviceProvider => new EmployeeAssistant(
+    serviceProvider.GetRequiredService<FactReader>(),
+    serviceProvider.GetRequiredService<ProgressData>().Source,
+    serviceProvider.GetRequiredService<CoreCaller>().Client,
+    serviceProvider.GetRequiredService<IAssistantModel>(),
+    assistantOptions,
+    serviceProvider.GetRequiredService<AssessmentOptions>(),
+    serviceProvider.GetRequiredService<AssistantTextStore>(),
+    serviceProvider.GetRequiredService<ILogger<EmployeeAssistant>>()));
 builder.Services.AddSingleton<ItemFixture>();
 builder.Services.AddSingleton<StudioMeasureFixture>();
 builder.Services.AddSingleton(_ => new PersonaLearningFixture(
@@ -128,6 +183,18 @@ app.MapPost("/sittings/{sittingId:guid}/responses", async (Guid sittingId, HttpC
     catch (InvalidOperationException exception)
     {
         return Results.Problem(title: "Response refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+});
+app.MapPost("/sittings/{sittingId:guid}/followups/{stepId:guid}", async (Guid sittingId, Guid stepId, HttpContext context, AssessmentSession sessions, FollowUpBody? body, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var token = context.Request.Headers["X-Sitting-Token"].ToString();
+        return Results.Ok(await sessions.AnswerFollowUpAsync(sittingId, token, stepId, body?.OptionId ?? Guid.Empty, cancellationToken).ConfigureAwait(false));
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: "Follow-up refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
     }
 });
 app.MapPost("/sittings/{sittingId:guid}/panels/{panelId}", async (Guid sittingId, string panelId, HttpContext context, AssessmentSession sessions, CancellationToken cancellationToken) =>
@@ -178,6 +245,38 @@ app.MapPost("/progress/steps", async (HttpContext context, ProgressSteps steps, 
     }
 });
 
+app.MapGet("/assistant/conversation", async (HttpContext context, EmployeeAssistant assistant, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await assistant.VisitAsync(new Caller(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context)), cancellationToken).ConfigureAwait(false));
+    }
+    catch (UnauthorizedAccessException exception)
+    {
+        return Results.Problem(title: "Conversation refused", detail: exception.Message, statusCode: StatusCodes.Status403Forbidden);
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: "Conversation refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+});
+app.MapPost("/assistant/messages", async (HttpContext context, EmployeeAssistant assistant, AskBody? body, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var messages = await assistant.AskAsync(new Caller(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context)), body ?? new AskBody(null, null), cancellationToken).ConfigureAwait(false);
+        return Results.Ok(new { messages });
+    }
+    catch (UnauthorizedAccessException exception)
+    {
+        return Results.Problem(title: "Question refused", detail: exception.Message, statusCode: StatusCodes.Status403Forbidden);
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: "Question refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+});
+
 app.MapPost("/paths", async (HttpContext context, DevelopmentPaths paths, CancellationToken cancellationToken) =>
 {
     try
@@ -200,6 +299,22 @@ app.MapGet("/employee/activity", async (HttpContext context, EmployeeRecord reco
             context.Request.Query["subject"].ToString(),
             cancellationToken).ConfigureAwait(false);
         return Results.Ok(activity);
+    }
+    catch (UnauthorizedAccessException exception)
+    {
+        return Results.Problem(title: "Record refused", detail: exception.Message, statusCode: StatusCodes.Status403Forbidden);
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: "Record refused", detail: exception.Message, statusCode: StatusCodes.Status403Forbidden);
+    }
+});
+app.MapGet("/employee/result", async (HttpContext context, EmployeeRecord record, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var result = await record.ReadLatestResultAsync(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false);
+        return Results.Ok(new { result });
     }
     catch (UnauthorizedAccessException exception)
     {
@@ -499,6 +614,10 @@ app.MapPost("/studio/content", async (HttpContext context, FamilyBank families, 
             File.Delete(spool);
         }
     }).ConfigureAwait(false));
+app.MapGet("/studio/tables", async (HttpContext context, StudioTables tables, CancellationToken cancellationToken) =>
+    await StudioCall(async () => Results.Ok(await tables.ReadAsync(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false))).ConfigureAwait(false));
+app.MapPost("/studio/tables", async (HttpContext context, StudioTables tables, TableEdit? body, CancellationToken cancellationToken) =>
+    await StudioCall(async () => Results.Ok(await tables.EditAsync(body ?? new TableEdit(null, null, null, null, null), Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false))).ConfigureAwait(false));
 app.MapGet("/studio/families", async (HttpContext context, FamilyBank families, CancellationToken cancellationToken) =>
     await StudioCall(async () =>
     {
@@ -660,6 +779,8 @@ public sealed record PilotWrite(Guid WaveId);
 
 /// <summary>ADR-016: the browser names the choice it picked. It cannot send a rank or a level.</summary>
 public sealed record AnswerBody(Guid ItemId, Guid ChoiceId, string? ResponseBody);
+
+public sealed record FollowUpBody(Guid OptionId);
 
 public sealed record ItemChoiceWrite(int Rank, string? Label, bool Correct);
 
