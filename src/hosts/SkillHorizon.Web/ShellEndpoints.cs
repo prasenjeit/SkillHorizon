@@ -82,6 +82,7 @@ public static class ShellEndpoints
         app.MapPost("/api/benchmarks/publish", (Delegate)PublishBenchmark);
         app.MapGet("/api/catalogue/taxonomy", (Delegate)CatalogueTaxonomy);
         app.MapPost("/api/catalogue/taxonomy/draft", (Delegate)SaveTaxonomy);
+        app.MapPost("/api/catalogue/taxonomy/publish", (Delegate)PublishTaxonomy);
         app.MapGet("/api/catalogue/benchmark", (Delegate)CatalogueBenchmark);
         app.MapGet("/api/catalogue/requests", (Delegate)CatalogueRequests);
         app.MapPost("/api/catalogue/requests/{requestId:guid}/open", (Delegate)OpenProfileRequest);
@@ -303,6 +304,14 @@ public static class ShellEndpoints
             return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
         var body = await ReadBody(http).ConfigureAwait(false);
         return await Proxy(http, HttpMethod.Post, "commands/taxonomy/draft", body).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> PublishTaxonomy(HttpContext http)
+    {
+        if (!await IsValidForm(http).ConfigureAwait(false))
+            return Results.BadRequest(new { error = "The form expired. Reload the page and try again." });
+        var body = await ReadBody(http).ConfigureAwait(false);
+        return await Proxy(http, HttpMethod.Post, "commands/taxonomy/publish", body).ConfigureAwait(false);
     }
 
     private static Task<IResult> CatalogueBenchmark(HttpContext http) =>

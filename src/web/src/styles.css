@@ -3869,3 +3869,12 @@ button { cursor: pointer; }
 .result-good { color: var(--persona-mint-strong); font-weight: 600; }
 .result-gap { color: var(--amber); font-weight: 600; }
 .result-muted { color: var(--muted); }
+
+/* Result card: what happens after a sealed result. */
+.result-next { margin-top: 20px; padding-top: 18px; border-top: 1px solid rgba(23, 34, 31, 0.1); display: grid; gap: 12px; }
+.result-next h3 { margin: 0; font-size: 1.05rem; }
+.result-next-lede { margin: 0; line-height: 1.5; max-width: 70ch; }
+.result-next-steps { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; color: var(--muted); line-height: 1.5; max-width: 75ch; }
+.result-next-steps b { color: var(--ink); }
+.result-next-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.workspace .result-next .result-next-actions a { text-decoration: none; font-size: 13px; min-height: 36px; padding: 0 14px; }

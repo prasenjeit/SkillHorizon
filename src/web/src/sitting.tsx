@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { NavLink } from "react-router-dom";
 import {
   answerFollowUp,
   answerSitting,
@@ -33,15 +34,17 @@ export function Sitting() {
   const [gap, setGap] = useState<SkillGap[] | null>(null);
   const [result, setResult] = useState<LatestResult | null>(null);
   const [targets, setTargets] = useState<PersonSkill[]>([]);
+  const [targetsFailed, setTargetsFailed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [next, latest, skills] = await Promise.all([getAssessment(), getLatestResult(), getSkills().catch(() => [] as PersonSkill[])]);
+      const [next, latest, skills] = await Promise.all([getAssessment(), getLatestResult(), getSkills().catch(() => null)]);
       setSummary(next);
       setResult(latest);
-      setTargets(skills);
+      setTargets(skills ?? []);
+      setTargetsFailed(skills === null);
       if (next.gap.length > 0) setGap(next.gap);
       setProblem(null);
     } catch (error) {
@@ -75,7 +78,7 @@ export function Sitting() {
           <button type="button" className="team-retry" onClick={() => void load()}>Try again</button>
         </p>
       ) : null}
-      {result ? <ResultCard result={result} targets={targets} /> : null}
+      {result ? <ResultCard result={result} targets={targets} targetsFailed={targetsFailed} onRetry={() => void load()} /> : null}
       {shownGap && !result ? (
         <article className="surface-card">
           <header>
@@ -413,7 +416,7 @@ function FollowUpForm({
 }
 
 /** The latest sealed result: when, the level per area, and the answers behind it. */
-function ResultCard({ result, targets }: { result: LatestResult; targets: PersonSkill[] }) {
+function ResultCard({ result, targets, targetsFailed, onRetry }: { result: LatestResult; targets: PersonSkill[]; targetsFailed: boolean; onRetry: () => void }) {
   const answered = result.areas.reduce((sum, area) => sum + area.answered, 0);
   const keyed = result.areas.reduce((sum, area) => sum + area.keyed, 0);
   const right = result.areas.reduce((sum, area) => sum + area.right, 0);
@@ -466,7 +469,7 @@ function ResultCard({ result, targets }: { result: LatestResult; targets: Person
                   <td className={area.measured ? (atTarget ? "result-good" : "result-gap") : "result-muted"}>
                     {area.measured ? levelLabel(area.levelRank, area.levelName) : "Not measured"}
                   </td>
-                  <td>{target ? levelLabel(target.targetRank, target.targetName) : "—"}</td>
+                  <td>{target ? levelLabel(target.targetRank, target.targetName) : targetsFailed ? <span className="result-muted">Not loaded</span> : "—"}</td>
                   {result.fromAnswers ? (
                     <>
                       <td>{area.answered}</td>
@@ -484,7 +487,69 @@ function ResultCard({ result, targets }: { result: LatestResult; targets: Person
           </tbody>
         </table>
       </div>
+      {targetsFailed ? (
+        <p className="gate-alert" role="alert">
+          Your target levels could not be loaded, so this card cannot say which skills need work.
+          <button type="button" className="team-retry" onClick={onRetry}>Try again</button>
+        </p>
+      ) : (
+        <NextSteps result={result} targets={targets} />
+      )}
     </article>
+  );
+}
+
+/** What to do after a sealed result: close the gaps on the path, hand work in, and wait for the next round. */
+function NextSteps({ result, targets }: { result: LatestResult; targets: PersonSkill[] }) {
+  const scored = result.areas.flatMap((area) => {
+    const target = targets.find((row) => row.skillCode === area.skillCode);
+    return target ? [{ area, target }] : [];
+  });
+  if (scored.length === 0) return null;
+  const below = scored.filter(({ area, target }) => !area.measured || area.levelRank < target.targetRank);
+  const atTarget = scored.length - below.length;
+  return (
+    <section className="result-next" aria-labelledby="result-next-title">
+      <h3 id="result-next-title">What happens next</h3>
+      <p className="result-next-lede">
+        {below.length === 0 ? (
+          <>You are at or above target on all <b>{scored.length}</b> skills. There is nothing to close; keep your level up until the next round.</>
+        ) : (
+          <>
+            You are at or above target on <b>{atTarget} of {scored.length}</b> skills.{" "}
+            {below.length === 1 ? "1 skill needs" : `${below.length} skills need`} work:{" "}
+            {below.map(({ area }) => area.skillName).join(", ")}.
+          </>
+        )}
+      </p>
+      <ol className="result-next-steps">
+        {below.length > 0 ? (
+          <>
+            <li>
+              <b>Build your path.</b> It gives you one learning step for each skill below target, with a provider and a due date.
+            </li>
+            <li>
+              <b>Do the steps and hand work in.</b> Your open steps are in My tasks. Upload a certificate or a piece of work to close a step.
+            </li>
+          </>
+        ) : null}
+        <li>
+          <b>Your level changes at the next round.</b> Only a sealed assessment moves your recorded level; path steps and files do not. Learning and development open the next round.
+        </li>
+        <li>
+          <b>Who sees this.</b> You see your whole result. Your manager sees the level for each skill, not your answers. Learning and development see totals across people.
+        </li>
+      </ol>
+      <div className="result-next-actions">
+        {below.length > 0 ? (
+          <>
+            <NavLink className="fill-btn" to="/workspace/path">Build my path</NavLink>
+            <NavLink className="outline-btn" to="/workspace/tasks">Open my tasks</NavLink>
+          </>
+        ) : null}
+        <NavLink className="outline-btn" to="/workspace/skills">See my skills</NavLink>
+      </div>
+    </section>
   );
 }
 
