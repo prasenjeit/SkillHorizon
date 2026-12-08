@@ -782,7 +782,7 @@ public sealed class CoreCaller
 public sealed record PilotWrite(Guid WaveId);
 
 /// <summary>ADR-016: the browser names the choice it picked. It cannot send a rank or a level.</summary>
-public sealed record AnswerBody(Guid ItemId, Guid ChoiceId, string? ResponseBody);
+public sealed record AnswerBody(Guid ItemId, Guid? ChoiceId, string? ResponseBody);
 
 public sealed record FollowUpBody(Guid OptionId);
 

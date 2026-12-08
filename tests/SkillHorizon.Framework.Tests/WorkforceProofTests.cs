@@ -412,7 +412,7 @@ public sealed class WorkforceProofTests
     private static async Task<ShellDocument> SignIn(HttpClient client, string subjectId)
     {
         var shell = await ReadShell(client);
-        var response = await Post(client, "/api/signin", new { subjectId }, shell.RequestToken);
+        var response = await Post(client, "/api/signin", new { subjectId, password = FrameworkInfrastructure.SignInPassword }, shell.RequestToken);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         return await ReadShell(client);
     }

@@ -28,6 +28,9 @@ public sealed class FrameworkInfrastructure : IAsyncLifetime
 
     public const string LearningKey = "local-learning-key";
 
+    /// <summary>The shared sign-in password for this test run. New each run, so no test relies on a known value.</summary>
+    public static readonly string SignInPassword = "test-" + Guid.NewGuid().ToString("N");
+
     public string DomainConnection { get; private set; } = "";
     public string ControlConnection { get; private set; } = "";
     public string AssessmentConnection { get; private set; } = "";
@@ -295,7 +298,8 @@ public sealed class ApiFactory : WebApplicationFactory<ApiHost::Program>
         ["SkillHorizon:RegistryKeySecretName"] = "registry-key",
         ["SkillHorizon:Secrets:local-signing-key"] = FrameworkInfrastructure.SigningKey,
         ["SkillHorizon:Secrets:registry-key"] = FrameworkInfrastructure.RegistryKey,
-        ["SkillHorizon:DevIdentities"] = FrameworkInfrastructure.DevIdentities
+        ["SkillHorizon:DevIdentities"] = FrameworkInfrastructure.DevIdentities,
+        ["SkillHorizon:SignInPassword"] = FrameworkInfrastructure.SignInPassword
     };
 }
 

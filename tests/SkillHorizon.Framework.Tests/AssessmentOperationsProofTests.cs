@@ -1,3 +1,5 @@
+extern alias LearningHost;
+
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -34,7 +36,10 @@ public sealed class AssessmentOperationsProofTests
         {
             await ClearDrafts();
             _benchmarkId = await PublishBenchmark();
-            await InsertItem(skill, prompt);
+            // A skill gets a level only after the minimum number of answers, so the bank holds that many.
+            var needed = new LearningHost::SkillHorizon.Learning.AssessmentOptions().Rules.MinItems;
+            for (var index = 0; index < needed; index++)
+                await InsertItem(skill, index == 0 ? prompt : $"{prompt}-{index}");
             using var api = _infrastructure.Api.CreateClient();
             using var learning = _infrastructure.Learning.CreateClient();
 
@@ -60,10 +65,13 @@ public sealed class AssessmentOperationsProofTests
 
             var before = await Snapshot(learning, "operations");
             var single = await Open(learning, api, "person-single");
-            Assert.Equal(prompt, single.Item.GetProperty("prompt").GetString());
+            // Equal questions are served in random order: any of this test's questions may come first.
+            Assert.StartsWith(prompt, single.Item.GetProperty("prompt").GetString(), StringComparison.Ordinal);
             await Open(learning, api, "person-multi");
             await Task.Delay(1100);
-            var answered = await Answer(learning, single, 1);
+            var answered = await Answer(learning, single, "Held");
+            for (var index = 1; index < needed && !answered.Ready; index++)
+                answered = await Answer(learning, answered, "Held");
             Assert.True(answered.Ready);
             var sealedResult = await LearningSend(learning, HttpMethod.Post, $"/sittings/{single.SittingId}/seal", single.Token, null);
             Assert.Equal(HttpStatusCode.OK, sealedResult.StatusCode);
@@ -161,9 +169,9 @@ public sealed class AssessmentOperationsProofTests
                 await Assessment("DELETE FROM assessment.sealed_proficiency WHERE result_id IN (SELECT result_id FROM assessment.sealed_result WHERE sitting_id IN (SELECT sitting_id FROM assessment.sitting WHERE benchmark_version_id = $1))", _benchmarkId);
                 await Assessment("DELETE FROM assessment.sealed_result WHERE sitting_id IN (SELECT sitting_id FROM assessment.sitting WHERE benchmark_version_id = $1)", _benchmarkId);
                 await Assessment("DELETE FROM assessment.response WHERE sitting_id IN (SELECT sitting_id FROM assessment.sitting WHERE benchmark_version_id = $1)", _benchmarkId);
-                await Assessment("DELETE FROM assessment.sitting WHERE benchmark_version_id = $1", _benchmarkId);
+                await TestCleanup.DeleteWithDependentsAsync(_infrastructure.AssessmentConnection, "assessment.sitting", "benchmark_version_id = $1", _benchmarkId);
                 await Assessment("DELETE FROM assessment.choice WHERE item_id IN (SELECT item_id FROM assessment.item WHERE skill_code = $1)", skill);
-                await Assessment("DELETE FROM assessment.item WHERE skill_code = $1", skill);
+                await TestCleanup.DeleteWithDependentsAsync(_infrastructure.AssessmentConnection, "assessment.item", "skill_code = $1", skill);
             }
 
             if (_waveId != Guid.Empty)
@@ -290,17 +298,22 @@ public sealed class AssessmentOperationsProofTests
         return new Opened(json.GetProperty("sittingId").GetGuid(), token, json.GetProperty("item"), json.GetProperty("readyToSeal").GetBoolean());
     }
 
-    private static async Task<Opened> Answer(HttpClient learning, Opened sitting, int rank)
+    /// <summary>Answers by the option's id, as the page does: a posted level is refused (ADR-016).</summary>
+    private static async Task<Opened> Answer(HttpClient learning, Opened sitting, string label)
     {
+        var choiceId = sitting.Item.GetProperty("choices").EnumerateArray()
+            .Single(choice => choice.GetProperty("label").GetString() == label)
+            .GetProperty("choiceId").GetGuid();
         var answered = await LearningSend(learning, HttpMethod.Post, $"/sittings/{sitting.SittingId}/responses", sitting.Token, new
         {
             itemId = sitting.Item.GetProperty("itemId").GetGuid(),
-            rank
+            choiceId
         });
         var body = await answered.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
         var json = JsonSerializer.Deserialize<JsonElement>(body);
-        return new Opened(sitting.SittingId, sitting.Token, sitting.Item, json.GetProperty("readyToSeal").GetBoolean());
+        var next = json.TryGetProperty("item", out var found) && found.ValueKind == JsonValueKind.Object ? found : default;
+        return new Opened(sitting.SittingId, sitting.Token, next, json.GetProperty("readyToSeal").GetBoolean());
     }
 
     private string Code(string name) => name + "-" + _suffix;
@@ -336,7 +349,7 @@ public sealed class AssessmentOperationsProofTests
     private static async Task SignIn(HttpClient client, string subjectId)
     {
         var shell = await Read(client, "/api/shell");
-        var response = await Post(client, "/api/signin", new { subjectId }, shell.GetProperty("requestToken").GetString()!);
+        var response = await Post(client, "/api/signin", new { subjectId, password = FrameworkInfrastructure.SignInPassword }, shell.GetProperty("requestToken").GetString()!);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 

@@ -69,8 +69,10 @@ public sealed class EmployeeHomeProofTests
             new BenchmarkDraftWrite(profile.ProfileId, publishedTaxonomy.TaxonomyVersionId, [new TargetDraft(met.SkillId, 2), new TargetDraft(gap.SkillId, 2)]),
             CancellationToken.None);
         var published = await benchmarks.PublishAsync(draftBenchmark.BenchmarkVersionId, "person-ld", "benchmark-" + _suffix, CancellationToken.None);
-        await InsertItem(met.Code);
-        await InsertItem(gap.Code);
+        for (var index = 0; index < TestSittings.AnswersForALevel; index++)
+            await InsertItem(met.Code);
+        for (var index = 0; index < TestSittings.AnswersForALevel; index++)
+            await InsertItem(gap.Code);
 
         var admitted = await Send(api, HttpMethod.Post, "/commands/waves/admit", "person-ld", "learning_and_development", new
         {
@@ -99,11 +101,12 @@ public sealed class EmployeeHomeProofTests
         while (!sitting.GetProperty("readyToSeal").GetBoolean())
         {
             var item = sitting.GetProperty("item");
-            var rank = item.GetProperty("skillCode").GetString()!.Contains("met", StringComparison.Ordinal) ? 2 : 1;
+            // The met skill is answered at the target level ("Later" is level 2), the gap skill one below it.
+            var label = item.GetProperty("skillCode").GetString() == met.Code ? "Later" : Choice;
             var answered = await LearningSend(learning, HttpMethod.Post, $"/sittings/{sitting.GetProperty("sittingId").GetGuid()}/responses", token, new
             {
                 itemId = item.GetProperty("itemId").GetGuid(),
-                rank
+                choiceId = TestSittings.ChoiceId(item, label)
             });
             Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
             sitting = JsonSerializer.Deserialize<JsonElement>(await answered.Content.ReadAsStringAsync());
@@ -225,7 +228,7 @@ public sealed class EmployeeHomeProofTests
     private static async Task<JsonElement> SignIn(HttpClient client, string subjectId)
     {
         var shell = await Read(client, "/api/shell");
-        var response = await Post(client, "/api/signin", new { subjectId }, shell.GetProperty("requestToken").GetString()!);
+        var response = await Post(client, "/api/signin", new { subjectId, password = FrameworkInfrastructure.SignInPassword }, shell.GetProperty("requestToken").GetString()!);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         return await Read(client, "/api/shell");
     }

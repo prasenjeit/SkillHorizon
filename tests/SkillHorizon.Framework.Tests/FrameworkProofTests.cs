@@ -133,9 +133,8 @@ public sealed class FrameworkProofTests
 
         var directory = await ReadShell(anonymous);
         Assert.False(directory.Authenticated);
-        Assert.Equal(
-            ["person-multi", "person-single", "person-unmapped", "person-nogrant", "person-ld", "person-admin"],
-            directory.Identities.Select(identity => identity.SubjectId).ToArray());
+        // Sign-in is by user ID and password; the shell never lists accounts to someone who is not signed in.
+        Assert.Empty(directory.Identities);
         Assert.Empty(directory.Workspaces);
 
         using var unmapped = Client();
@@ -185,7 +184,7 @@ public sealed class FrameworkProofTests
     private static async Task<ShellDocument> SignIn(HttpClient client, string subjectId)
     {
         var shell = await ReadShell(client);
-        var response = await Post(client, "/api/signin", new { subjectId }, shell.RequestToken);
+        var response = await Post(client, "/api/signin", new { subjectId, password = FrameworkInfrastructure.SignInPassword }, shell.RequestToken);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         return await ReadShell(client);
     }

@@ -67,7 +67,8 @@ public sealed class EmployeeTasksProofTests
             new BenchmarkDraftWrite(profile.ProfileId, publishedTaxonomy.TaxonomyVersionId, [new TargetDraft(skill.SkillId, 2)]),
             CancellationToken.None);
         var published = await benchmarks.PublishAsync(draftBenchmark.BenchmarkVersionId, "person-ld", "benchmark-" + _suffix, CancellationToken.None);
-        await InsertItem(skill.Code);
+        for (var index = 0; index < TestSittings.AnswersForALevel; index++)
+            await InsertItem(skill.Code);
 
         var admitted = await Send(api, HttpMethod.Post, "/commands/waves/admit", "person-ld", "learning_and_development", new
         {
@@ -84,13 +85,20 @@ public sealed class EmployeeTasksProofTests
         var opened = await LearningSend(learning, HttpMethod.Post, "/sittings", grant.GetProperty("token").GetString()!, null);
         Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
         var sitting = JsonSerializer.Deserialize<JsonElement>(await opened.Content.ReadAsStringAsync());
-        var answered = await LearningSend(learning, HttpMethod.Post, $"/sittings/{sitting.GetProperty("sittingId").GetGuid()}/responses", grant.GetProperty("token").GetString()!, new
+        var sittingId = sitting.GetProperty("sittingId").GetGuid();
+        while (!sitting.GetProperty("readyToSeal").GetBoolean())
         {
-            itemId = sitting.GetProperty("item").GetProperty("itemId").GetGuid(),
-            rank = 1
-        });
-        Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
-        var sealedSitting = await LearningSend(learning, HttpMethod.Post, $"/sittings/{sitting.GetProperty("sittingId").GetGuid()}/seal", grant.GetProperty("token").GetString()!, null);
+            var item = sitting.GetProperty("item");
+            var answered = await LearningSend(learning, HttpMethod.Post, $"/sittings/{sittingId}/responses", grant.GetProperty("token").GetString()!, new
+            {
+                itemId = item.GetProperty("itemId").GetGuid(),
+                choiceId = TestSittings.ChoiceId(item, Choice)
+            });
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+            sitting = JsonSerializer.Deserialize<JsonElement>(await answered.Content.ReadAsStringAsync());
+        }
+
+        var sealedSitting = await LearningSend(learning, HttpMethod.Post, $"/sittings/{sittingId}/seal", grant.GetProperty("token").GetString()!, null);
         Assert.Equal(HttpStatusCode.OK, sealedSitting.StatusCode);
         var sealedResults = await Count("SELECT count(*) FROM readiness.sealed_result WHERE subject_id = 'person-single'");
         var proficiencies = await Count("SELECT count(*) FROM readiness.proficiency WHERE result_id IN (SELECT result_id FROM readiness.sealed_result WHERE subject_id = 'person-single')");
@@ -209,7 +217,7 @@ public sealed class EmployeeTasksProofTests
     private static async Task<JsonElement> SignIn(HttpClient client, string subjectId)
     {
         var shell = await Read(client, "/api/shell");
-        var response = await Post(client, "/api/signin", new { subjectId }, shell.GetProperty("requestToken").GetString()!);
+        var response = await Post(client, "/api/signin", new { subjectId, password = FrameworkInfrastructure.SignInPassword }, shell.GetProperty("requestToken").GetString()!);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         return await Read(client, "/api/shell");
     }

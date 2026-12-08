@@ -1,3 +1,5 @@
+extern alias LearningHost;
+
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -34,11 +36,16 @@ public sealed class AssessmentBankProofTests
         var domain = "Data-" + _suffix;
         var skill = Code("skill");
         var typedSkill = Code("typed");
+        string? objectiveOnlyBefore = null;
         try
         {
             await ClearDrafts();
             var published = await PublishBenchmark();
             _benchmarkId = published.BenchmarkId;
+            // Written questions are off by default (the ObjectiveOnly setting) until marking is proven against
+            // SMEs. This test proves that marking, so it turns them on through the settings table, the way the
+            // policy owner does, and puts the original value back when it ends.
+            objectiveOnlyBefore = await SetObjectiveOnly(false);
             using var learning = _infrastructure.Learning.CreateClient();
             var employeeWrite = await Studio(learning, HttpMethod.Post, "/studio/items", "person-single", "employee", new
             {
@@ -170,6 +177,8 @@ public sealed class AssessmentBankProofTests
         }
         finally
         {
+            if (objectiveOnlyBefore is not null)
+                await SetObjectiveOnly(bool.Parse(objectiveOnlyBefore));
             if (_benchmarkId != Guid.Empty)
             {
                 await Assessment($"DELETE FROM assessment.mark WHERE item_id IN (SELECT item_id FROM assessment.item WHERE skill_code IN ($1, $2))", skill, typedSkill);
@@ -177,10 +186,10 @@ public sealed class AssessmentBankProofTests
                 await Assessment($"DELETE FROM assessment.sealed_proficiency WHERE result_id IN (SELECT result_id FROM assessment.sealed_result WHERE sitting_id IN (SELECT sitting_id FROM assessment.sitting WHERE benchmark_version_id = $1))", _benchmarkId);
                 await Assessment("DELETE FROM assessment.sealed_result WHERE sitting_id IN (SELECT sitting_id FROM assessment.sitting WHERE benchmark_version_id = $1)", _benchmarkId);
                 await Assessment("DELETE FROM assessment.response WHERE sitting_id IN (SELECT sitting_id FROM assessment.sitting WHERE benchmark_version_id = $1)", _benchmarkId);
-                await Assessment("DELETE FROM assessment.sitting WHERE benchmark_version_id = $1", _benchmarkId);
+                await TestCleanup.DeleteWithDependentsAsync(_infrastructure.AssessmentConnection, "assessment.sitting", "benchmark_version_id = $1", _benchmarkId);
                 await Assessment("DELETE FROM assessment.choice WHERE item_id IN (SELECT item_id FROM assessment.item WHERE skill_code IN ($1, $2))", skill, typedSkill);
                 await Assessment("DELETE FROM assessment.rubric WHERE item_id IN (SELECT item_id FROM assessment.item WHERE skill_code IN ($1, $2))", skill, typedSkill);
-                await Assessment("DELETE FROM assessment.item WHERE skill_code IN ($1, $2)", skill, typedSkill);
+                await TestCleanup.DeleteWithDependentsAsync(_infrastructure.AssessmentConnection, "assessment.item", "skill_code IN ($1, $2)", skill, typedSkill);
                 await Execute("DELETE FROM activation.sitting_authorization WHERE wave_id IN (SELECT wave_id FROM activation.wave WHERE benchmark_version_id = $1)", _benchmarkId);
                 await Execute("DELETE FROM activation.admission WHERE wave_id IN (SELECT wave_id FROM activation.wave WHERE benchmark_version_id = $1)", _benchmarkId);
                 await Execute("DELETE FROM activation.wave WHERE benchmark_version_id = $1", _benchmarkId);
@@ -208,20 +217,26 @@ public sealed class AssessmentBankProofTests
             ],
             CancellationToken.None);
         var profile = (await jobs.ListAsync(CancellationToken.None)).Single(framework => framework.Code == Code("field")).Profiles.Single();
+        ProficiencyDraft[] scale =
+        [
+            new(Code("p1"), "Awareness", 1),
+            new(Code("p2"), "Working", 2),
+            new(Code("p3"), "Practitioner", 3),
+            new(Code("p4"), "Advanced", 4),
+            new(Code("p5"), "Authority", 5)
+        ];
         var drafted = await taxonomy.SaveDraftAsync(
             new TaxonomyDraft(
                 [new PracticeDraft(Code("practice"), "Bank practice", [new CompetencyDraft(Code("competency"), "Bank competency", [new SkillDraft(Code("skill"), "Adaptive measure"), new SkillDraft(Code("typed"), "Typed measure")])])],
-                [
-                    new ProficiencyDraft(Code("p1"), "Awareness", 1),
-                    new ProficiencyDraft(Code("p2"), "Working", 2),
-                    new ProficiencyDraft(Code("p3"), "Practitioner", 3),
-                    new ProficiencyDraft(Code("p4"), "Advanced", 4),
-                    new ProficiencyDraft(Code("p5"), "Authority", 5)
-                ]),
+                scale),
             CancellationToken.None);
         var publishedTaxonomy = await taxonomy.PublishAsync(drafted.TaxonomyVersionId, "person-ld", "taxonomy-" + _suffix, CancellationToken.None);
+        // A sitting starts each skill at the role's target level. The middle of the scale is the target here,
+        // so the first question is the middle one and the staircase can walk either way from it.
+        var ranks = scale.Select(level => level.Rank).Order().ToArray();
+        var middle = ranks[ranks.Length / 2];
         var draft = await benchmarks.SaveDraftAsync(
-            new BenchmarkDraftWrite(profile.ProfileId, publishedTaxonomy.TaxonomyVersionId, publishedTaxonomy.Skills.Select(skill => new TargetDraft(skill.SkillId, 5)).ToArray()),
+            new BenchmarkDraftWrite(profile.ProfileId, publishedTaxonomy.TaxonomyVersionId, publishedTaxonomy.Skills.Select(skill => new TargetDraft(skill.SkillId, middle)).ToArray()),
             CancellationToken.None);
         var published = await benchmarks.PublishAsync(draft.BenchmarkVersionId, "person-ld", "benchmark-" + _suffix, CancellationToken.None);
         return (published.BenchmarkVersionId, Code("skill"), Code("typed"));
@@ -267,13 +282,29 @@ public sealed class AssessmentBankProofTests
             responseBody
         });
         var body = await answered.Content.ReadAsStringAsync();
-        Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        Assert.True(answered.StatusCode == HttpStatusCode.OK, body);
         var json = JsonSerializer.Deserialize<JsonElement>(body);
         var item = json.TryGetProperty("item", out var found) && found.ValueKind == JsonValueKind.Object ? found : default;
         return new Opened(sitting.SittingId, sitting.Token, item, json.GetProperty("readyToSeal").GetBoolean());
     }
 
     private string Code(string name) => name + "-" + _suffix;
+
+    /// <summary>Sets the ObjectiveOnly row in the settings table, reloads it into the Learning host, and returns the value it replaced.</summary>
+    private async Task<string> SetObjectiveOnly(bool value)
+    {
+        var name = nameof(LearningHost::SkillHorizon.Learning.AssessmentOptions.ObjectiveOnly);
+        await using var connection = new NpgsqlConnection(_infrastructure.AssessmentConnection);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "UPDATE assessment.setting AS next SET value = $2 FROM assessment.setting AS before WHERE next.name = $1 AND before.name = $1 RETURNING before.value",
+            connection);
+        command.Parameters.AddWithValue(name);
+        command.Parameters.AddWithValue(value ? "true" : "false");
+        var before = (string)(await command.ExecuteScalarAsync())!;
+        await _infrastructure.Learning.Services.GetRequiredService<LearningHost::SkillHorizon.Learning.TableSettings>().RefreshAsync(CancellationToken.None);
+        return before;
+    }
 
     private async Task<HttpResponseMessage> Studio(HttpClient client, HttpMethod method, string path, string subjectId, string workspace, object? body)
     {
@@ -309,7 +340,7 @@ public sealed class AssessmentBankProofTests
     private static async Task SignIn(HttpClient client, string subjectId)
     {
         var shell = await Read(client, "/api/shell");
-        var response = await Post(client, "/api/signin", new { subjectId }, shell.GetProperty("requestToken").GetString()!);
+        var response = await Post(client, "/api/signin", new { subjectId, password = FrameworkInfrastructure.SignInPassword }, shell.GetProperty("requestToken").GetString()!);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 

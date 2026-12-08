@@ -55,10 +55,13 @@ public sealed class AssistantBriefingTests
     [Fact]
     public void First_visit_greets_and_hands_off_to_the_assessment()
     {
+        // First visit: greet, say where the facts come from, then the starting point. "sitting-next" is for a
+        // later visit, once role skills appear. The hand-off to the assessment is the starting point's chip.
         var messages = Briefing.Build(Facts(), null, Context);
-        Assert.Equal(["welcome", "sitting-next"], messages.Select(message => message.Kind));
-        Assert.Contains("2 skills", messages[0].Text);
-        Assert.Contains(messages[1].Chips, chip => chip.Target == "/workspace/assessment");
+        Assert.Equal(["welcome", "sources", "start"], messages.Select(message => message.Kind));
+        var start = messages.Single(message => message.Kind == "start");
+        Assert.Contains(start.Chips, chip => chip.Target == "/workspace/assessment");
+        Assert.Equal(Skills.Select(skill => skill.SkillName), start.Card!.Rows.Select(row => row.Label));
     }
 
     [Fact]
