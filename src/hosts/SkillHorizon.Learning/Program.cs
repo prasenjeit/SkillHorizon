@@ -283,6 +283,10 @@ app.MapPost("/paths", async (HttpContext context, DevelopmentPaths paths, Cancel
     {
         return Results.Ok(await paths.OpenAsync(Incoming.Bearer(context), Incoming.Workspace(context), Incoming.Correlation(context), cancellationToken).ConfigureAwait(false));
     }
+    catch (CoreConflictException exception)
+    {
+        return Results.Problem(title: "Path not ready", detail: exception.Message, statusCode: StatusCodes.Status409Conflict);
+    }
     catch (InvalidOperationException exception)
     {
         return Results.Problem(title: "Path refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);

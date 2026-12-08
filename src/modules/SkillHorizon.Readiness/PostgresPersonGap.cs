@@ -199,7 +199,7 @@ public sealed class PostgresPersonGap : IPersonGap
             current.Parameters.AddWithValue(subjectId);
             await using var reader = await current.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                throw new InvalidOperationException("A path needs a sealed result and a published benchmark.");
+                throw new PathNotReadyException();
             resultId = reader.GetGuid(0);
             benchmarkVersionId = reader.GetGuid(1);
         }

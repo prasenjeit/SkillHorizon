@@ -222,6 +222,10 @@ public static class LearningEndpoints
             var plan = await gap.PlanAsync(Subject(context), cancellationToken).ConfigureAwait(false);
             return Results.Ok(plan);
         }
+        catch (PathNotReadyException exception)
+        {
+            return Results.Problem(title: "Path not ready", detail: exception.Message, statusCode: StatusCodes.Status409Conflict);
+        }
         catch (InvalidOperationException exception)
         {
             return Results.Problem(title: "Path refused", detail: exception.Message, statusCode: StatusCodes.Status400BadRequest);

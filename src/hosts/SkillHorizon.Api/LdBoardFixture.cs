@@ -10,7 +10,7 @@ public sealed class LdBoardFixture
     private static readonly Guid StewardCompetencyId = Guid.Parse("c33c0001-0000-4000-8000-0000000000c1");
     private static readonly Guid OverlapId = Guid.Parse("c33c0001-0000-4000-8000-0000000000d1");
     private static readonly Guid AliasId = Guid.Parse("c33c0001-0000-4000-8000-0000000000e1");
-    private static readonly Guid DraftVersionId = Guid.Parse("c33c0001-0000-4000-8000-0000000000f1");
+    public static readonly Guid DraftVersionId = Guid.Parse("c33c0001-0000-4000-8000-0000000000f1");
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _zoneId;

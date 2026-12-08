@@ -3677,8 +3677,10 @@ button { cursor: pointer; }
   font: 700 9.5px/18px "DM Sans", sans-serif;
   text-align: center;
 }
-.sit2-opt:hover { border-color: #5b9889; background: #d9ebe3; }
-.sit2-opt.picked { border-color: #24574e; background: #d9ebe3; }
+/* Hover only outlines the option. The filled tint belongs to the picked answer alone: the pointer
+   rests where the last answer was clicked, so a filled hover made the next question look pre-answered. */
+.sit2-opt:hover { border-color: #5b9889; }
+.sit2-opt.picked { border-color: #24574e; background: #d9ebe3; box-shadow: inset 0 0 0 1px #24574e; }
 .sit2-opt.picked i { background: #24574e; color: #fff; }
 
 .sit2-free { display: grid; gap: 6px; padding: 0 16px 15px; font-size: 12.4px; color: #69746f; }
@@ -3878,3 +3880,6 @@ button { cursor: pointer; }
 .result-next-steps b { color: var(--ink); }
 .result-next-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .workspace .result-next .result-next-actions a { text-decoration: none; font-size: 13px; min-height: 36px; padding: 0 14px; }
+
+.path-not-ready { display: grid; gap: 10px; justify-items: start; }
+.path-not-ready p { margin: 0; max-width: 62ch; }

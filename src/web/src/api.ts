@@ -593,8 +593,10 @@ export type DevelopmentPath = {
   steps: PathStep[];
 };
 
-export async function openPath(): Promise<DevelopmentPath> {
+/** The path is built from a sealed result. Before the first result the server answers 409, which is a state: null. */
+export async function openPath(): Promise<DevelopmentPath | null> {
   const response = await postJson("/api/paths", {});
+  if (response.status === 409) return null;
   if (!response.ok) throw new Error(await readError(response));
   const body = (await response.json()) as DevelopmentPath;
   return { ...body, steps: body.steps ?? [] };

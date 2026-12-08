@@ -525,11 +525,28 @@ public sealed class DevelopmentPaths
         using var response = await _core.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
             throw new InvalidOperationException("This command is refused for the active workspace.");
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            throw new CoreConflictException(await ProblemDetail(response, cancellationToken).ConfigureAwait(false) ?? "This path cannot be opened yet.");
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException("The core API refused this path command.");
         return await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The core API refused this path command.");
     }
+
+    private static async Task<string?> ProblemDetail(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var problem = await response.Content.ReadFromJsonAsync<ProblemBody>(Json, cancellationToken).ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(problem?.Detail) ? null : problem.Detail;
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record ProblemBody(string? Detail);
 
     private sealed record PathPlanBody(Guid ResultId, Guid BenchmarkVersionId, StepPlanBody[]? Steps);
 

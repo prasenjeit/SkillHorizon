@@ -7,12 +7,15 @@ import { useTitle } from "./ui";
 export function DevelopmentPathPanel() {
   const [path, setPath] = useState<DevelopmentPath | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [notReady, setNotReady] = useState(false);
   const [pending, setPending] = useState(false);
   useTitle("My path");
 
   const load = useCallback(async () => {
     try {
-      setPath(await openPath());
+      const opened = await openPath();
+      setPath(opened);
+      setNotReady(opened === null);
       setProblem(null);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "The path could not be opened.");
@@ -40,8 +43,15 @@ export function DevelopmentPathPanel() {
           <button type="button" className="team-retry" onClick={() => void load()}>Try again</button>
         </p>
       ) : null}
-      <PlannedAgainstActual steps={steps} />
-      <article className="surface-card">
+      {notReady ? (
+        <article className="surface-card path-not-ready" data-state="not-ready">
+          <h2>Your path comes after your assessment</h2>
+          <p>Your path is built from your assessment result. Each step closes one gap between your result and your role target. Finish your assessment and your path appears here.</p>
+          <NavLink to="/workspace/assessment" className="fill-btn">Go to my assessment</NavLink>
+        </article>
+      ) : null}
+      {notReady ? null : <PlannedAgainstActual steps={steps} />}
+      {notReady ? null : <article className="surface-card">
         <header>
           <div>
             <h2>The sequence</h2>
@@ -63,7 +73,7 @@ export function DevelopmentPathPanel() {
             </p>
           </>
         ) : null}
-      </article>
+      </article>}
       {steps.length > 0 ? (
         <article className="surface-card">
           <header>

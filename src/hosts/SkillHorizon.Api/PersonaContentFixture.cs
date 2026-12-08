@@ -219,9 +219,9 @@ public sealed class PersonaContentFixture
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<TargetRow>> TargetsAsync(Guid benchmarkVersionId, CancellationToken cancellationToken)
+    private async Task<List<DemoTarget>> TargetsAsync(Guid benchmarkVersionId, CancellationToken cancellationToken)
     {
-        var targets = new List<TargetRow>();
+        var targets = new List<DemoTarget>();
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             """
@@ -234,13 +234,13 @@ public sealed class PersonaContentFixture
         command.Parameters.AddWithValue(benchmarkVersionId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            targets.Add(new TargetRow(reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+            targets.Add(new DemoTarget(reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
         return targets;
     }
 
-    private async Task<Dictionary<int, ScaleRow>> ScaleAsync(Guid benchmarkVersionId, CancellationToken cancellationToken)
+    private async Task<Dictionary<int, DemoLevel>> ScaleAsync(Guid benchmarkVersionId, CancellationToken cancellationToken)
     {
-        var scale = new Dictionary<int, ScaleRow>();
+        var scale = new Dictionary<int, DemoLevel>();
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             """
@@ -253,90 +253,23 @@ public sealed class PersonaContentFixture
         command.Parameters.AddWithValue(benchmarkVersionId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            scale[reader.GetInt32(0)] = new ScaleRow(reader.GetString(1), reader.GetString(2));
+            scale[reader.GetInt32(0)] = new DemoLevel(reader.GetString(1), reader.GetString(2));
         return scale;
     }
 
-    private async Task SealAsync(
+    private Task SealAsync(
         string subjectId,
         Guid resultId,
         Guid authorizationId,
         (Guid WaveId, Guid BenchmarkVersionId) wave,
-        IReadOnlyList<TargetRow> targets,
-        IReadOnlyDictionary<int, ScaleRow> scale,
+        IReadOnlyList<DemoTarget> targets,
+        IReadOnlyDictionary<int, DemoLevel> scale,
         string? gapSkill,
         string? omitSkill,
-        CancellationToken cancellationToken)
-    {
-        if (!await ExistsAsync("SELECT 1 FROM workforce.person WHERE employee_id = $1 AND employment_status = 'active'", cancellationToken, subjectId).ConfigureAwait(false))
-            return;
-
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await using (var authorization = new NpgsqlCommand(
-            """
-            INSERT INTO activation.sitting_authorization (
-                authorization_id, token_hash, subject_id, wave_id, benchmark_version_id, created_at, expires_at, consumed_at)
-            VALUES ($1, $2, $3, $4, $5, now(), now() + interval '2 hours', now())
-            ON CONFLICT (authorization_id) DO NOTHING
-            """,
-            connection,
-            transaction))
-        {
-            authorization.Parameters.AddWithValue(authorizationId);
-            authorization.Parameters.AddWithValue("persona-auth-" + subjectId);
-            authorization.Parameters.AddWithValue(subjectId);
-            authorization.Parameters.AddWithValue(wave.WaveId);
-            authorization.Parameters.AddWithValue(wave.BenchmarkVersionId);
-            await authorization.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        await using var insert = new NpgsqlCommand(
-            """
-            INSERT INTO readiness.sealed_result (
-                result_id, authorization_id, subject_id, benchmark_version_id, wave_id, sealed_at)
-            VALUES ($1, $2, $3, $4, $5, now())
-            ON CONFLICT (result_id) DO NOTHING
-            RETURNING result_id
-            """,
-            connection,
-            transaction);
-        insert.Parameters.AddWithValue(resultId);
-        insert.Parameters.AddWithValue(authorizationId);
-        insert.Parameters.AddWithValue(subjectId);
-        insert.Parameters.AddWithValue(wave.BenchmarkVersionId);
-        insert.Parameters.AddWithValue(wave.WaveId);
-        var inserted = await insert.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid;
-        if (inserted)
-        {
-            foreach (var target in targets)
-            {
-                if (string.Equals(target.Code, omitSkill, StringComparison.Ordinal))
-                    continue;
-                var rank = string.Equals(target.Code, gapSkill, StringComparison.Ordinal) && target.Rank > 1 ? target.Rank - 1 : target.Rank;
-                if (!scale.TryGetValue(rank, out var level))
-                    continue;
-                await using var proficiency = new NpgsqlCommand(
-                    """
-                    INSERT INTO readiness.proficiency (
-                        result_id, skill_code, skill_name, proficiency_rank, proficiency_code, proficiency_name)
-                    VALUES ($1, $2, $3, $4, $5, $6)
-                    ON CONFLICT (result_id, skill_code) DO NOTHING
-                    """,
-                    connection,
-                    transaction);
-                proficiency.Parameters.AddWithValue(resultId);
-                proficiency.Parameters.AddWithValue(target.Code);
-                proficiency.Parameters.AddWithValue(target.Name);
-                proficiency.Parameters.AddWithValue(rank);
-                proficiency.Parameters.AddWithValue(level.Code);
-                proficiency.Parameters.AddWithValue(level.Name);
-                await proficiency.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-    }
+        CancellationToken cancellationToken) =>
+        new DemoResultSeeder(_dataSource).SeedAsync(
+            new DemoResult(subjectId, resultId, authorizationId, wave.WaveId, wave.BenchmarkVersionId, targets, scale, gapSkill, omitSkill),
+            cancellationToken);
 
     private async Task EnsurePacksAsync(CancellationToken cancellationToken)
     {
@@ -792,10 +725,6 @@ public sealed class PersonaContentFixture
     }
 
     private static Guid Id(string suffix) => Guid.Parse("a11a0001-0000-4000-8000-000000000" + suffix);
-
-    private sealed record TargetRow(string Code, string Name, int Rank);
-
-    private sealed record ScaleRow(string Code, string Name);
 
     private sealed record ProfileRow(Guid ProfileId, string Code, string Name);
 }
